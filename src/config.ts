@@ -1,0 +1,36 @@
+// Настройки только из окружения. В репозитории — ни токенов, ни адресов серверов.
+
+export interface Config {
+  maxToken: string;
+  maxApi: string;
+  coreUrl: string;
+  coreKey: string;
+  /** webhook — MAX присылает обновления на наш адрес; polling — бот сам спрашивает MAX (проверки без внешнего адреса). */
+  mode: 'webhook' | 'polling';
+  port: number;
+  webhookSecret: string | null;
+}
+
+function need(env: NodeJS.ProcessEnv, name: string): string {
+  const v = env[name]?.trim();
+  if (!v) throw new Error(`Не задано ${name}`);
+  return v;
+}
+
+export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const mode = (env.BOT_MODE ?? 'webhook') as Config['mode'];
+  if (mode !== 'webhook' && mode !== 'polling') throw new Error('BOT_MODE: webhook или polling');
+  const secret = env.MAX_WEBHOOK_SECRET?.trim() || null;
+  if (mode === 'webhook' && !/^[A-Za-z0-9_-]{32,256}$/.test(secret ?? '')) {
+    throw new Error('MAX_WEBHOOK_SECRET: 32–256 латинских букв, цифр, _ или -');
+  }
+  return {
+    maxToken: need(env, 'MAX_BOT_TOKEN'),
+    maxApi: (env.MAX_API_URL ?? 'https://platform-api2.max.ru').replace(/\/$/, ''),
+    coreUrl: need(env, 'CORE_URL').replace(/\/$/, ''),
+    coreKey: need(env, 'CORE_KEY'),
+    mode,
+    port: Number(env.PORT ?? 3200),
+    webhookSecret: secret,
+  };
+}
