@@ -1,0 +1,27 @@
+{
+  "name": "@urbelyx/bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Бот MAX: переводит сообщения жителей в общий язык ядра и обратно",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "size": "node scripts/check-size.mjs",
+    "test": "vitest run",
+    "check": "npm run size && npm run lint && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "eslint": "10.16.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}
