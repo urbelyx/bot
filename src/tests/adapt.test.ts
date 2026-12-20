@@ -27,6 +27,7 @@ describe('перевод обновлений MAX', () => {
     expect(a(ex.callback)).toMatchObject({ kind: 'button', button: 'hz:yes', eventId: 'button:cb.1' });
     expect(callbackIdOf(ex.callback)).toBe('cb.1');
     expect(a(ex.started)).toMatchObject({ kind: 'started', chat: { id: '1001', kind: 'dialog' } });
+    expect(a({ ...(ex.started as object), payload: 'login_12345678' })).toMatchObject({ kind: 'started', text: '/start login_12345678' });
     expect(a(ex.photo)).toMatchObject({ text: null, attachments: [{ kind: 'image' }] });
   });
 

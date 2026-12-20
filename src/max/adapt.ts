@@ -66,8 +66,12 @@ function fromCallback(u: Obj): ChannelEvent | null {
   return e.button ? e : null;
 }
 
+/** «Начать» по ссылке с параметром (вход сотрудника, привязка MAX): параметр уходит ядру текстом `/start <параметр>`. */
 function fromStarted(u: Obj): ChannelEvent | null {
-  return base(u, 'started', u.chat_id, 'dialog', obj(u.user), `${str(u.chat_id)}:${str(u.timestamp)}`);
+  const e = base(u, 'started', u.chat_id, 'dialog', obj(u.user), `${str(u.chat_id)}:${str(u.timestamp)}`);
+  const payload = str(u.payload)?.slice(0, 64);
+  if (e && payload) e.text = `/start ${payload}`;
+  return e;
 }
 
 /** Событие ядра или null, если обновление ядру не нужно (правка, бот добавлен в чат и т. п.). */
