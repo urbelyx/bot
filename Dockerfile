@@ -11,6 +11,9 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+# MAX API: цепочка от Russian Trusted Root CA, которого нет в наборе Node (certs/README.md).
+COPY certs/russian-trusted-root-ca.crt /app/certs/russian-trusted-root-ca.crt
+ENV NODE_EXTRA_CA_CERTS=/app/certs/russian-trusted-root-ca.crt
 USER node
 EXPOSE 3200
 CMD ["node", "dist/main.js"]
