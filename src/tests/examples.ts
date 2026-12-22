@@ -11,6 +11,10 @@ export const text = (t: string, mid = 'mid.1') => ({
 
 export const groupText = { ...text('течёт крыша'), message: { sender, recipient: { chat_id: -3003, chat_type: 'chat' }, body: { mid: 'mid.g', text: 'течёт крыша' } } };
 
+const membership = { timestamp: 1765700000000, chat_id: -3003, user: sender, is_channel: false };
+export const added = { update_type: 'bot_added', ...membership };
+export const removed = { update_type: 'bot_removed', ...membership };
+
 export function contact(signed: boolean) {
   const vcf_info = 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Тест\r\nTEL;TYPE=cell:+7 900 000-00-00\r\nEND:VCARD';
   const hash = signed ? createHmac('sha256', TOKEN).update(vcf_info).digest('hex') : 'ab'.repeat(32);

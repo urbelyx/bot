@@ -82,7 +82,10 @@ export function photoUrlsOf(update: unknown): (string | null)[] {
   return filesOf(attachments).map((a) => (a.type === 'image' ? str(obj(a.payload).url) : null));
 }
 
-/** Событие ядра или null, если обновление ядру не нужно (правка, бот добавлен в чат и т. п.). */
+/** Бота добавили в групповой чат или убрали: ядро показывает чат администратору для привязки к дому. */
+const fromMembership = (u: Obj, kind: 'chat_joined' | 'chat_left') => base(u, kind, u.chat_id, 'group', obj(u.user), `${str(u.chat_id)}:${str(u.timestamp)}`);
+
+/** Событие ядра или null, если обновление ядру не нужно (правка, новый участник и т. п.). */
 export function adaptUpdate(update: unknown, token: string): ChannelEvent | null {
   const u = obj(update);
   switch (u.update_type) {
@@ -92,6 +95,10 @@ export function adaptUpdate(update: unknown, token: string): ChannelEvent | null
       return fromCallback(u);
     case 'bot_started':
       return fromStarted(u);
+    case 'bot_added':
+      return fromMembership(u, 'chat_joined');
+    case 'bot_removed':
+      return fromMembership(u, 'chat_left');
     default:
       return null;
   }

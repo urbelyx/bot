@@ -5,6 +5,7 @@ import { coreClient } from '../core/client.ts';
 import { HttpFailure } from '../http.ts';
 import { handleUpdate } from '../inbound.ts';
 import { maxClient, type MaxClient } from '../max/client.ts';
+import { ChatTitles } from '../max/titles.ts';
 import type { ChannelEvent } from '../types.ts';
 import * as ex from './examples.ts';
 
@@ -18,9 +19,9 @@ const message = (attachments: object[], chat_type = 'dialog') => ({
 
 async function run(update: object, download: MaxClient['download'], photo: CoreClient['photo'] = async (_e, i) => `id-${i}`) {
   const events: ChannelEvent[] = [];
-  const max = { download } as MaxClient;
+  const max = { download, chatTitle: async () => null } as unknown as MaxClient;
   const core = { photo, event: async (e: ChannelEvent) => { events.push(e); } } as unknown as CoreClient;
-  await handleUpdate(update, { max, core, token: ex.TOKEN, log: { warn: () => {} } });
+  await handleUpdate(update, { max, core, titles: new ChatTitles(max), token: ex.TOKEN, log: { warn: () => {} } });
   return events;
 }
 

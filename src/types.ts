@@ -3,8 +3,8 @@
 export interface ChannelEvent {
   eventId: string;
   channel: 'max';
-  kind: 'message' | 'button' | 'started';
-  chat: { id: string; kind: 'dialog' | 'group' };
+  kind: 'message' | 'button' | 'started' | 'chat_joined' | 'chat_left';
+  chat: { id: string; kind: 'dialog' | 'group'; title?: string };
   sender: { id: string; name: string | null };
   text: string | null;
   button: string | null;
