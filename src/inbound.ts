@@ -1,9 +1,10 @@
 // Входящее обновление MAX: ответить на нажатие кнопки, передать событие ядру.
 import type { CoreClient } from './core/client.ts';
 import { HttpFailure } from './http.ts';
-import { adaptUpdate, callbackIdOf } from './max/adapt.ts';
+import { adaptUpdate, callbackIdOf, photoUrlsOf } from './max/adapt.ts';
 import type { MaxClient } from './max/client.ts';
 import type { ChatTitles } from './max/titles.ts';
+import { attachPhotos } from './photos.ts';
 
 export interface Log {
   warn(message: string): void;
@@ -23,6 +24,7 @@ export async function handleUpdate(update: unknown, deps: { max: MaxClient; core
     const title = event.kind === 'chat_joined' ? await deps.titles.load(event.chat.id) : deps.titles.peek(event.chat.id);
     if (title) event.chat.title = title;
   }
+  await attachPhotos(event, photoUrlsOf(update), deps.max, deps.core, deps.log);
   try {
     await deps.core.event(event);
   } catch (e) {

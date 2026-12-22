@@ -42,6 +42,8 @@ function base(u: Obj, kind: ChannelEvent['kind'], chatId: unknown, chat: 'dialog
   };
 }
 
+const filesOf = (attachments: Obj[]) => attachments.filter((a) => a.type !== 'contact' && a.type !== 'inline_keyboard').slice(0, 10);
+
 function fromMessage(u: Obj, token: string): ChannelEvent | null {
   const message = obj(u.message);
   const body = obj(message.body);
@@ -52,8 +54,7 @@ function fromMessage(u: Obj, token: string): ChannelEvent | null {
   const contact = contactOf(attachments, token);
   e.text = typeof body.text === 'string' && body.text.trim() ? body.text.slice(0, 4000) : null;
   e.contact = contact;
-  e.attachments = attachments.filter((a) => a.type !== 'contact' && a.type !== 'inline_keyboard').slice(0, 10)
-    .map((a) => ({ kind: KINDS[String(a.type)] ?? 'other' }));
+  e.attachments = filesOf(attachments).map((a) => ({ kind: KINDS[String(a.type)] ?? 'other' }));
   return e.text || e.contact || e.attachments.length > 0 ? e : null;
 }
 
@@ -72,6 +73,13 @@ function fromStarted(u: Obj): ChannelEvent | null {
   const payload = str(u.payload)?.slice(0, 64);
   if (e && payload) e.text = `/start ${payload}`;
   return e;
+}
+
+/** Адреса снимков по порядку вложений события; null — не снимок или адреса нет. */
+export function photoUrlsOf(update: unknown): (string | null)[] {
+  const body = obj(obj(obj(update).message).body);
+  const attachments = Array.isArray(body.attachments) ? body.attachments.map(obj) : [];
+  return filesOf(attachments).map((a) => (a.type === 'image' ? str(obj(a.payload).url) : null));
 }
 
 /** Бота добавили в групповой чат или убрали: ядро показывает чат администратору для привязки к дому. */

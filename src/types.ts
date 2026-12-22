@@ -9,7 +9,8 @@ export interface ChannelEvent {
   text: string | null;
   button: string | null;
   contact: { phone: string; verified: boolean } | null;
-  attachments: { kind: AttachmentKind }[];
+  /** fileId — номер фото, принятого ядром; null — забрать не получилось. */
+  attachments: { kind: AttachmentKind; fileId?: string | null }[];
   sentAt: string;
 }
 

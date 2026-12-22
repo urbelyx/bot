@@ -10,6 +10,8 @@ import type { ChannelEvent, OutgoingMessage, SendResult } from '../types.ts';
 import { webhookServer } from '../webhook.ts';
 import * as ex from './examples.ts';
 
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+
 function fakes(failSend?: number, noTitle = false, coreStatus = 0) {
   const asked: string[] = [];
   const events: ChannelEvent[] = [];
@@ -27,10 +29,12 @@ function fakes(failSend?: number, noTitle = false, coreStatus = 0) {
     },
     async answerCallback(id) { answered.push(id); },
     async chatTitle(id) { asked.push(id); if (noTitle) throw new HttpFailure(404, 'MAX /chats'); return 'Соседи, Выдуманная 15'; },
+    async download() { return JPEG; },
     async updates() { return { updates: [], marker: null }; },
   };
   const core: CoreClient = {
     async event(e) { if (coreStatus) throw new HttpFailure(coreStatus, 'ядро: событие'); events.push(e); },
+    async photo(eventId, index) { return `${eventId}#${index}`; },
     async outbox() { return queue.splice(0); },
     async result(id, r) { results.push([id, r]); },
   };
