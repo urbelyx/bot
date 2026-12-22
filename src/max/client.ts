@@ -1,14 +1,26 @@
 // Запросы к MAX Bot API. Токен — только из окружения.
-import { requestJson, type Fetch } from '../http.ts';
+import { HttpFailure, requestBytes, requestJson, type Fetch } from '../http.ts';
 import type { Button } from '../types.ts';
 import { keyboard } from './markup.ts';
 
 export const UPDATE_TYPES = ['message_created', 'message_callback', 'bot_started'];
 
+/** Больше ядро не примет. */
+const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+
+/** Снимки лежат на серверах MAX: только https и имя сайта, не адрес машины в нашей сети. */
+function isPublicHttps(raw: string): boolean {
+  if (!URL.canParse(raw)) return false;
+  const { protocol, hostname } = new URL(raw);
+  return protocol === 'https:' && /\.[a-z][a-z0-9-]+$/i.test(hostname) && !/\.(?:local|lan|internal|home)$/i.test(hostname);
+}
+
 export interface MaxClient {
   send(chatId: string, text: string, buttons: Button[][]): Promise<void>;
   answerCallback(callbackId: string): Promise<void>;
   updates(marker: number | null, timeoutSec: number): Promise<{ updates: unknown[]; marker: number | null }>;
+  /** Скачать присланный снимок. Токен бота туда не уходит. */
+  download(url: string): Promise<Uint8Array>;
 }
 
 export function maxClient(token: string, baseUrl: string, f: Fetch = fetch): MaxClient {
@@ -33,6 +45,10 @@ export function maxClient(token: string, baseUrl: string, f: Fetch = fetch): Max
       if (marker !== null) q.set('marker', String(marker));
       const body = (await call(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000)) as { updates?: unknown[]; marker?: number };
       return { updates: body?.updates ?? [], marker: body?.marker ?? marker };
+    },
+    async download(url) {
+      if (!isPublicHttps(url)) throw new HttpFailure(400, 'MAX фото');
+      return requestBytes(f, 'MAX фото', url, PHOTO_MAX_BYTES, 15_000);
     },
   };
 }

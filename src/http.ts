@@ -13,6 +13,24 @@ export class HttpFailure extends Error {
 
 export type Fetch = typeof fetch;
 
+/** Скачать файл, не больше max байт: длину считаем сами, заголовку не верим. */
+export async function requestBytes(f: Fetch, where: string, url: string, max: number, timeoutMs: number): Promise<Uint8Array> {
+  try {
+    const res = await f(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok || !res.body) throw new HttpFailure(res.status, where);
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      size += chunk.length;
+      if (size > max) throw new HttpFailure(413, where);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  } catch (err) {
+    throw err instanceof HttpFailure ? err : new HttpFailure(0, where);
+  }
+}
+
 export async function requestJson(f: Fetch, where: string, url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
   let res: Response;
   try {

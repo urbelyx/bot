@@ -9,6 +9,8 @@ import type { ChannelEvent, OutgoingMessage, SendResult } from '../types.ts';
 import { webhookServer } from '../webhook.ts';
 import * as ex from './examples.ts';
 
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+
 function fakes(failSend?: number) {
   const events: ChannelEvent[] = [];
   const results: [string, SendResult][] = [];
@@ -24,10 +26,12 @@ function fakes(failSend?: number) {
       sent.push(text);
     },
     async answerCallback(id) { answered.push(id); },
+    async download() { return JPEG; },
     async updates() { return { updates: [], marker: null }; },
   };
   const core: CoreClient = {
     async event(e) { events.push(e); },
+    async photo(eventId, index) { return `${eventId}#${index}`; },
     async outbox() { return queue.splice(0); },
     async result(id, r) { results.push([id, r]); },
   };

@@ -1,7 +1,8 @@
 // Входящее обновление MAX: ответить на нажатие кнопки, передать событие ядру.
 import type { CoreClient } from './core/client.ts';
-import { adaptUpdate, callbackIdOf } from './max/adapt.ts';
+import { adaptUpdate, callbackIdOf, photoUrlsOf } from './max/adapt.ts';
 import type { MaxClient } from './max/client.ts';
+import { attachPhotos } from './photos.ts';
 
 export interface Log {
   warn(message: string): void;
@@ -15,5 +16,7 @@ export async function handleUpdate(update: unknown, deps: { max: MaxClient; core
   const callbackId = callbackIdOf(update);
   if (callbackId) await deps.max.answerCallback(callbackId).catch(() => deps.log.warn('MAX: ответ на кнопку не принят'));
   const event = adaptUpdate(update, deps.token);
-  if (event) await deps.core.event(event);
+  if (!event) return;
+  await attachPhotos(event, photoUrlsOf(update), deps.max, deps.core, deps.log);
+  await deps.core.event(event);
 }
