@@ -3,11 +3,13 @@ import { requestJson, type Fetch } from '../http.ts';
 import type { Button } from '../types.ts';
 import { keyboard } from './markup.ts';
 
-export const UPDATE_TYPES = ['message_created', 'message_callback', 'bot_started'];
+export const UPDATE_TYPES = ['message_created', 'message_callback', 'bot_started', 'bot_added', 'bot_removed'];
 
 export interface MaxClient {
   send(chatId: string, text: string, buttons: Button[][]): Promise<void>;
   answerCallback(callbackId: string): Promise<void>;
+  /** Название группового чата или null. */
+  chatTitle(chatId: string): Promise<string | null>;
   updates(marker: number | null, timeoutSec: number): Promise<{ updates: unknown[]; marker: number | null }>;
 }
 
@@ -27,6 +29,10 @@ export function maxClient(token: string, baseUrl: string, f: Fetch = fetch): Max
       await call(`/answers?callback_id=${encodeURIComponent(callbackId)}`, {
         method: 'POST', body: JSON.stringify({ notification: 'Принято' }),
       });
+    },
+    async chatTitle(chatId) {
+      const body = (await call(`/chats/${encodeURIComponent(chatId)}`, { method: 'GET' }, 3000)) as { title?: unknown } | null;
+      return typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : null;
     },
     async updates(marker, timeoutSec) {
       const q = new URLSearchParams({ timeout: String(timeoutSec), limit: '100', types: UPDATE_TYPES.join(',') });

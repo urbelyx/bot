@@ -31,6 +31,11 @@ describe('перевод обновлений MAX', () => {
     expect(a(ex.photo)).toMatchObject({ text: null, attachments: [{ kind: 'image' }] });
   });
 
+  it('бота добавили в групповой чат и убрали', () => {
+    expect(a(ex.added)).toMatchObject({ kind: 'chat_joined', chat: { id: '-3003', kind: 'group' } });
+    expect(a(ex.removed)).toMatchObject({ kind: 'chat_left', chat: { id: '-3003', kind: 'group' } });
+  });
+
   it('сообщения ботов, правки и пустое — не передаются', () => {
     expect(a(ex.fromBot)).toBeNull();
     expect(a({ update_type: 'message_edited' })).toBeNull();
