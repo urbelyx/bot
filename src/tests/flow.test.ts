@@ -37,8 +37,9 @@ function fakes(failSend?: number, noTitle = false, coreStatus = 0) {
     async photo(eventId, index) { return `${eventId}#${index}`; },
     async outbox() { return queue.splice(0); },
     async result(id, r) { results.push([id, r]); },
+    async healthy() { return true; },
   };
-  return { max, core, titles: new ChatTitles(max), events, results, sent, answered, asked };
+  return { max, core, log, unreported: new Map<string, SendResult>(), titles: new ChatTitles(max), events, results, sent, answered, asked };
 }
 const log = { warn: () => {} };
 

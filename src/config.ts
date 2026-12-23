@@ -9,6 +9,8 @@ export interface Config {
   mode: 'webhook' | 'polling';
   port: number;
   webhookSecret: string | null;
+  /** Сколько раз в секунду бот пишет в MAX (сообщения и ответы на кнопки), не больше. */
+  maxPerSecond: number;
 }
 
 function need(env: NodeJS.ProcessEnv, name: string): string {
@@ -24,6 +26,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (mode === 'webhook' && !/^[A-Za-z0-9_-]{32,256}$/.test(secret ?? '')) {
     throw new Error('MAX_WEBHOOK_SECRET: 32–256 латинских букв, цифр, _ или -');
   }
+  const perSecond = Number(env.MAX_SENDS_PER_SECOND ?? 25);
+  if (!(perSecond > 0)) throw new Error('MAX_SENDS_PER_SECOND: число больше нуля');
   return {
     maxToken: need(env, 'MAX_BOT_TOKEN'),
     maxApi: (env.MAX_API_URL ?? 'https://platform-api2.max.ru').replace(/\/$/, ''),
@@ -32,5 +36,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     mode,
     port: Number(env.PORT ?? 3200),
     webhookSecret: secret,
+    maxPerSecond: perSecond,
   };
 }

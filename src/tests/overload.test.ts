@@ -1,0 +1,157 @@
+// Перегрузка: ядро отвечает 429 или пропадает. Ничего не теряется, жителю не пишем дважды, порядок в чате сохраняется.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CoreClient } from '../core/client.ts';
+import { HttpFailure, requestJson } from '../http.ts';
+import type { MaxClient } from '../max/client.ts';
+import { pumpOnce, type Outbound } from '../outbound.ts';
+import { byKey, Gate, Pace, patiently } from '../patience.ts';
+import { pollForever } from '../polling.ts';
+import type { OutgoingMessage } from '../types.ts';
+
+const busy = (sec: number | null = null) => new HttpFailure(429, 'ядро', sec === null ? null : sec * 1000);
+const message = (id: string, chatId: string): OutgoingMessage => ({ id, channel: 'max', chatId, text: id, buttons: [], createdAt: '2026-12-14T00:00:00Z' });
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+function outbound(batches: OutgoingMessage[][], result: (id: string) => Promise<void>) {
+  const sent: string[] = [];
+  const d: Outbound = {
+    max: { send: async (_c: string, text: string) => void sent.push(text) } as unknown as MaxClient,
+    core: { outbox: async () => batches.shift() ?? [], result } as unknown as CoreClient,
+    log: { warn: () => {} }, unreported: new Map(),
+  };
+  return { d, sent };
+}
+
+describe('ожидание при перегрузке', () => {
+  it('ждём столько, сколько просит ядро, и повторяем', async () => {
+    let calls = 0;
+    const started = Date.now();
+    const p = patiently(75_000, async () => {
+      if (++calls === 1) throw busy(40);
+      return Date.now() - started;
+    });
+    await vi.runAllTimersAsync();
+    expect(await p).toBe(40_000);
+  });
+
+  it('времени не хватит или отказ окончательный — ошибка сразу, без ожидания', async () => {
+    await expect(patiently(20_000, async () => { throw busy(40); })).rejects.toThrow('429');
+    await expect(patiently(20_000, async () => { throw new HttpFailure(404, 'ядро'); })).rejects.toThrow('404');
+  });
+
+  it('Retry-After берётся из ответа', async () => {
+    const f = (async () => new Response('', { status: 429, headers: { 'retry-after': '7' } })) as typeof fetch;
+    await expect(requestJson(f, 'ядро', 'http://core/x', {}, 1000)).rejects.toMatchObject({ status: 429, retryAfterMs: 7000 });
+  });
+
+  it('ворота пускают не больше заданного, шаг ровный', async () => {
+    const gate = new Gate(2);
+    let now = 0;
+    let peak = 0;
+    const jobs = Array.from({ length: 6 }, () => gate.run(async () => {
+      peak = Math.max(peak, ++now);
+      await new Promise((r) => setTimeout(r, 10));
+      now--;
+    }));
+    await vi.runAllTimersAsync();
+    await Promise.all(jobs);
+    expect(peak).toBe(2);
+    const pace = new Pace(10);
+    const at: number[] = [];
+    const from = Date.now();
+    const turns = Promise.all([1, 2, 3].map(() => pace.turn().then(() => at.push(Date.now() - from))));
+    await vi.runAllTimersAsync();
+    await turns;
+    expect(at).toEqual([0, 100, 200]);
+  });
+
+  it('один ключ — по порядку, чужая ошибка соседям не мешает', async () => {
+    const seen: string[] = [];
+    await expect(byKey(['a1', 'b1', 'a2', 'c1'], (x) => x[0]!, 8, async (x) => {
+      if (x === 'b1') throw new Error('b1');
+      seen.push(x);
+    })).rejects.toThrow('b1');
+    expect(seen.filter((x) => x[0] === 'a')).toEqual(['a1', 'a2']);
+    expect(seen).toContain('c1');
+  });
+});
+
+describe('очередь под перегрузкой', () => {
+  it('результат не принят — остальные письма пачки всё равно уходят, результат доходит после паузы', async () => {
+    let refused = true;
+    const reported: string[] = [];
+    const { d, sent } = outbound([[message('o1', '1'), message('o2', '2')]], async (id) => {
+      if (id === 'o1' && refused) { refused = false; throw busy(30); }
+      reported.push(id);
+    });
+    const p = pumpOnce(d, 0);
+    await vi.runAllTimersAsync();
+    expect(await p).toBe(2);
+    expect(sent.sort()).toEqual(['o1', 'o2']);
+    expect(reported).toEqual(['o2', 'o1']);
+  });
+
+  it('ядро выдало снова то, что житель уже получил, — второй раз не пишем, результат сообщаем', async () => {
+    let down = true;
+    const reported: string[] = [];
+    const { d, sent } = outbound([[message('o1', '1')], [message('o1', '1')]], async (id) => {
+      if (down) throw new HttpFailure(503, 'ядро');
+      reported.push(id);
+    });
+    const first = pumpOnce(d, 0);
+    await vi.runAllTimersAsync();
+    await first;
+    down = false;
+    await pumpOnce(d, 0);
+    expect(sent).toEqual(['o1']);
+    expect(reported).toEqual(['o1']);
+    expect(d.unreported.size).toBe(0);
+  });
+});
+
+/** Опрос одной пачки: потом MAX молчит, и опрос останавливается. */
+async function poll(updates: unknown[], onUpdate: (mid: string) => void, healthy = true) {
+  const stop = new AbortController();
+  const markers: (number | null)[] = [];
+  const max = { updates: async (m: number | null) => {
+    markers.push(m);
+    const first = markers.length === 1;
+    if (!first) stop.abort();
+    return { updates: first ? updates : [], marker: 3 };
+  } } as unknown as MaxClient;
+  const handle = async (u: unknown) => onUpdate((u as ReturnType<typeof update>).message.body.mid);
+  await Promise.all([pollForever({ max, onUpdate: handle, healthy: async () => healthy, log: { warn: () => {} } }, stop.signal), vi.advanceTimersByTimeAsync(300_000)]);
+  return markers;
+}
+const update = (chat: number, mid: string) => ({ message: { recipient: { chat_id: chat }, body: { mid } } });
+
+describe('опрос под перегрузкой', () => {
+  it('ядро занято на одном событии — ждём и повторяем только его, маркер двигается после всей пачки', async () => {
+    const seen: string[] = [];
+    let refused = true;
+    const markers = await poll([update(1, 'a'), update(2, 'b'), update(1, 'c')], (mid) => {
+      if (mid === 'a' && refused) { refused = false; throw busy(5); }
+      seen.push(mid);
+    });
+    expect(seen).toEqual(['b', 'a', 'c']);
+    expect(markers).toEqual([null, 3]);
+  });
+
+  it('ядро живо, но на одном событии падает — остальные жители не ждут, к событию бот вернётся', async () => {
+    const seen: string[] = [];
+    let broken = 5;
+    const markers = await poll([update(1, 'bad'), update(2, 'ok')], (mid) => {
+      if (mid === 'bad' && broken-- > 0) throw new HttpFailure(500, 'ядро');
+      seen.push(mid);
+    });
+    expect(seen).toEqual(['ok', 'bad']);
+    expect(markers).toEqual([null, 3]);
+  });
+
+  it('база ядра лежит — событие не откладывается, отметка у MAX не двигается', async () => {
+    const markers = await poll([update(1, 'a')], () => { throw new HttpFailure(500, 'ядро'); }, false);
+    expect(markers[1]).toBeNull();
+  });
+});

@@ -1,5 +1,6 @@
 // Запросы к MAX Bot API. Токен — только из окружения.
 import { HttpFailure, requestBytes, requestJson, type Fetch } from '../http.ts';
+import type { Pace } from '../patience.ts';
 import type { Button } from '../types.ts';
 import { keyboard } from './markup.ts';
 
@@ -25,25 +26,30 @@ export interface MaxClient {
   download(url: string): Promise<Uint8Array>;
 }
 
-export function maxClient(token: string, baseUrl: string, f: Fetch = fetch): MaxClient {
+/** pace — общий шаг на всё, что бот пишет в MAX: сообщения, ответы на кнопки, названия чатов. Опрос и снимки сюда не входят. */
+export function maxClient(token: string, baseUrl: string, f: Fetch = fetch, pace: Pace | null = null): MaxClient {
   const call = (path: string, init: RequestInit, timeoutMs = 15_000) =>
     requestJson(f, `MAX ${path.split('?')[0]}`, `${baseUrl}${path}`, {
       ...init, headers: { authorization: token, ...(init.body ? { 'content-type': 'application/json' } : {}) },
     }, timeoutMs);
+  const paced = async (...args: Parameters<typeof call>) => {
+    await pace?.turn();
+    return call(...args);
+  };
   return {
     async send(chatId, text, buttons) {
       const attachments = keyboard(buttons);
-      await call(`/messages?chat_id=${encodeURIComponent(chatId)}`, {
+      await paced(`/messages?chat_id=${encodeURIComponent(chatId)}`, {
         method: 'POST', body: JSON.stringify({ text, ...(attachments ? { attachments } : {}) }),
       });
     },
     async answerCallback(callbackId) {
-      await call(`/answers?callback_id=${encodeURIComponent(callbackId)}`, {
+      await paced(`/answers?callback_id=${encodeURIComponent(callbackId)}`, {
         method: 'POST', body: JSON.stringify({ notification: 'Принято' }),
       });
     },
     async chatTitle(chatId) {
-      const body = (await call(`/chats/${encodeURIComponent(chatId)}`, { method: 'GET' }, 3000)) as { title?: unknown } | null;
+      const body = (await paced(`/chats/${encodeURIComponent(chatId)}`, { method: 'GET' }, 3000)) as { title?: unknown } | null;
       return typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : null;
     },
     async updates(marker, timeoutSec) {

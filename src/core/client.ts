@@ -9,6 +9,8 @@ export interface CoreClient {
   photo(eventId: string, index: number, data: Uint8Array, type: ImageType): Promise<string>;
   outbox(waitSec: number): Promise<OutgoingMessage[]>;
   result(id: string, r: SendResult): Promise<void>;
+  /** Ядро и его база живы. */
+  healthy(): Promise<boolean>;
 }
 
 export function coreClient(baseUrl: string, key: string, f: Fetch = fetch): CoreClient {
@@ -34,5 +36,6 @@ export function coreClient(baseUrl: string, key: string, f: Fetch = fetch): Core
     async result(id, r) {
       await call('ядро: результат', `/channel/outbox/${encodeURIComponent(id)}/result`, { method: 'POST', body: JSON.stringify(r) });
     },
+    healthy: () => call('ядро: здоровье', '/health', { method: 'GET' }, 5000).then(() => true, () => false),
   };
 }

@@ -1,8 +1,13 @@
 // Приём вебхука MAX. Подлинность — по секрету в заголовке X-Max-Bot-Api-Secret (задаётся при подписке).
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { Gate, patiently } from './patience.ts';
 
 const MAX_BODY = 1_000_000;
+/** Сколько событий передаём ядру сразу: залп MAX не должен занять ядро целиком и помешать сотрудникам. */
+const LANES = 8;
+/** MAX ждёт ответа 30 секунд. Не успели — честно 503, и MAX пришлёт событие снова. */
+const ANSWER_BUDGET_MS = 20_000;
 
 function sameSecret(given: string | undefined, expected: string): boolean {
   const a = Buffer.from(given ?? '');
@@ -26,6 +31,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
  * GET /health — бот жив.
  */
 export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<void>): Server {
+  const gate = new Gate(LANES);
   return createServer((req, res) => {
     const reply = (code: number) => res.writeHead(code).end();
     if (req.method === 'GET' && req.url === '/health') return reply(200);
@@ -34,7 +40,12 @@ export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<
     if (!sameSecret(Array.isArray(header) ? header[0] : header, secret)) return reply(401);
     readBody(req)
       .then(async (body) => {
-        await onUpdate(body);
+        const until = Date.now() + ANSWER_BUDGET_MS;
+        await gate.run(async () => {
+          // Простояли в очереди дольше, чем ждёт MAX: он уже считает событие непринятым и пришлёт его снова.
+          if (Date.now() > until) throw new Error('не успели');
+          return patiently(until - Date.now(), () => onUpdate(body));
+        });
         reply(200);
       })
       .catch(() => reply(503));
