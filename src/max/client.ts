@@ -26,7 +26,7 @@ export interface MaxClient {
   download(url: string): Promise<Uint8Array>;
 }
 
-/** pace — общий шаг на всё, что бот пишет в MAX: сообщения, ответы на кнопки, названия чатов. Опрос и снимки сюда не входят. */
+/** pace — общий шаг на все запросы к MAX, вместе с опросом: под нагрузкой опрос идёт без пауз и тоже расходует предел. Снимки лежат на другом сервере и сюда не входят. */
 export function maxClient(token: string, baseUrl: string, f: Fetch = fetch, pace: Pace | null = null): MaxClient {
   const call = (path: string, init: RequestInit, timeoutMs = 15_000) =>
     requestJson(f, `MAX ${path.split('?')[0]}`, `${baseUrl}${path}`, {
@@ -55,7 +55,7 @@ export function maxClient(token: string, baseUrl: string, f: Fetch = fetch, pace
     async updates(marker, timeoutSec) {
       const q = new URLSearchParams({ timeout: String(timeoutSec), limit: '100', types: UPDATE_TYPES.join(',') });
       if (marker !== null) q.set('marker', String(marker));
-      const body = (await call(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000)) as { updates?: unknown[]; marker?: number };
+      const body = (await paced(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000)) as { updates?: unknown[]; marker?: number };
       return { updates: body?.updates ?? [], marker: body?.marker ?? marker };
     },
     async download(url) {
