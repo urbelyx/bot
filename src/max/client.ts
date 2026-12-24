@@ -18,10 +18,10 @@ function isPublicHttps(raw: string): boolean {
 
 export interface MaxClient {
   send(chatId: string, text: string, buttons: Button[][]): Promise<void>;
-  answerCallback(callbackId: string): Promise<void>;
+  answerCallback(callbackId: string, text: string): Promise<void>;
   /** Название группового чата или null. */
   chatTitle(chatId: string): Promise<string | null>;
-  updates(marker: number | null, timeoutSec: number, stop?: AbortSignal): Promise<{ updates: unknown[]; marker: number | null }>;
+  updates(marker: number | null, timeoutSec: number, stop?: AbortSignal, limit?: number): Promise<{ updates: unknown[]; marker: number | null }>;
   /** Адреса, на которые MAX присылает события этого бота. */
   subscriptions(): Promise<string[]>;
   subscribe(url: string, secret: string): Promise<void>;
@@ -46,17 +46,17 @@ export function maxClient(token: string, baseUrl: string, f: Fetch = fetch, pace
         method: 'POST', body: JSON.stringify({ text, ...(attachments ? { attachments } : {}) }),
       });
     },
-    async answerCallback(callbackId) {
+    async answerCallback(callbackId, text) {
       await paced(`/answers?callback_id=${encodeURIComponent(callbackId)}`, {
-        method: 'POST', body: JSON.stringify({ notification: 'Принято' }),
+        method: 'POST', body: JSON.stringify({ notification: text }),
       });
     },
     async chatTitle(chatId) {
       const body = (await paced(`/chats/${encodeURIComponent(chatId)}`, { method: 'GET' }, 3000)) as { title?: unknown } | null;
       return typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : null;
     },
-    async updates(marker, timeoutSec, stop) {
-      const q = new URLSearchParams({ timeout: String(timeoutSec), limit: '100', types: UPDATE_TYPES.join(',') });
+    async updates(marker, timeoutSec, stop, limit = 100) {
+      const q = new URLSearchParams({ timeout: String(timeoutSec), limit: String(limit), types: UPDATE_TYPES.join(',') });
       if (marker !== null) q.set('marker', String(marker));
       const body = (await paced(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000, stop)) as { updates?: unknown[]; marker?: number };
       return { updates: body?.updates ?? [], marker: body?.marker ?? marker };

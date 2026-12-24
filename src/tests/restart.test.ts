@@ -140,3 +140,20 @@ describe('остановка при отправке и вебхуке', () => {
     await closed;
   });
 });
+
+describe('вебхук, когда ядра нет давно', () => {
+  it('[5-43] ядра нет давно: MAX не ждёт двадцать секунд, а о сообщении известно, даже когда его очередь ещё не подошла', async () => {
+    const secret = 's'.repeat(32);
+    const arrived: unknown[] = [];
+    let tries = 0;
+    const server = webhookServer(secret, async () => { tries += 1; throw new HttpFailure(0, 'ядро'); }, { arrived: (u) => void arrived.push(u), down: () => true }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/webhook/max`;
+    const from = Date.now();
+    const got = await Promise.all(Array.from({ length: 20 }, () => fetch(url, { method: 'POST', headers: { 'x-max-bot-api-secret': secret }, body: '{}' })));
+    expect(new Set(got.map((r) => r.status))).toEqual(new Set([503]));
+    expect([arrived.length, tries]).toEqual([20, 20]);
+    expect(Date.now() - from).toBeLessThan(5000);
+    server.close();
+  });
+});

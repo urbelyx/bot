@@ -19,17 +19,17 @@ const PAUSE_CAP_MS = 15_000;
 
 /**
  * Повторять при временной ошибке, пока не выйдет время. Ядро или MAX назвали паузу (Retry-After) — ждём её, иначе каждый раз
- * вдвое дольше. Не хватает времени дождаться — сразу последняя ошибка: решает тот, кто звал.
+ * вдвое дольше. Не хватает времени дождаться или ждать уже незачем (hopeless) — сразу последняя ошибка: решает тот, кто звал.
  */
-export async function patiently<T>(budgetMs: number, work: () => Promise<T>, now: () => number = Date.now): Promise<T> {
-  const until = now() + budgetMs;
+export async function patiently<T>(budgetMs: number, work: () => Promise<T>, hopeless: () => boolean = () => false): Promise<T> {
+  const until = Date.now() + budgetMs;
   for (let pause = FIRST_PAUSE_MS; ; pause = Math.min(pause * 2, PAUSE_CAP_MS)) {
     try {
       return await work();
     } catch (err) {
       if (!(err instanceof HttpFailure) || !err.temporary) throw err;
       const wait = err.retryAfterMs ?? pause;
-      if (now() + wait > until) throw err;
+      if (Date.now() + wait > until || hopeless()) throw err;
       await sleep(wait);
     }
   }

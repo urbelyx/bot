@@ -163,7 +163,7 @@ describe('опрос под перегрузкой', () => {
 
   it('бот останавливают, а отложенное событие ядро так и не приняло — это видно в журнале', async () => {
     const warned: string[] = [];
-    await poll([update(1, 'bad')], () => { throw new HttpFailure(500, 'ядро'); }, true, warned);
+    await poll([update(1, 'bad'), update(2, 'ok')], (mid) => { if (mid === 'bad') throw new HttpFailure(500, 'ядро'); }, true, warned);
     expect(warned.at(-1)).toContain('не принято событий: 1');
   });
 

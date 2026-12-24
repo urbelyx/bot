@@ -10,6 +10,8 @@ export interface CoreClient {
   /** silent — бот не слышит жителей: ядро покажет это диспетчеру. */
   outbox(waitSec: number, silent: boolean, stop?: AbortSignal): Promise<OutgoingMessage[]>;
   result(id: string, r: SendResult): Promise<void>;
+  /** Памятка жителю на случай, когда не отвечает само ядро. */
+  memo(): Promise<string | null>;
   /** Ядро и его база живы. */
   healthy(): Promise<boolean>;
 }
@@ -36,6 +38,10 @@ export function coreClient(baseUrl: string, key: string, f: Fetch = fetch): Core
     },
     async result(id, r) {
       await call('ядро: результат', `/channel/outbox/${encodeURIComponent(id)}/result`, { method: 'POST', body: JSON.stringify(r) });
+    },
+    async memo() {
+      const body = (await call('ядро: памятка', '/channel/memo', { method: 'GET' })) as { text?: unknown } | null;
+      return typeof body?.text === 'string' && body.text.trim() ? body.text : null;
     },
     // Базы нет, а ядро живо — /health всё равно отвечает 200; об отказе говорит только status.
     healthy: () => call('ядро: здоровье', '/health', { method: 'GET' }, 5000).then((b) => (b as { status?: unknown } | null)?.status === 'ok', () => false),

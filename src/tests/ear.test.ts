@@ -36,7 +36,7 @@ describe('вебхук: слышит ли бот жителей', () => {
   it('MAX отписал бота — подписка возвращается сама; своё проверочное событие бот узнаёт и ядру не передаёт', async () => {
     const got: unknown[] = [];
     let mine: (body: unknown) => boolean = () => false;
-    const server = webhookServer(SECRET, async (u) => void got.push(u), (b) => mine(b)).listen(0, '127.0.0.1');
+    const server = webhookServer(SECRET, async (u) => void got.push(u), { mine: (b) => mine(b) }).listen(0, '127.0.0.1');
     servers.push(server);
     await once(server, 'listening');
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/webhook/max`;
