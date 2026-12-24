@@ -25,7 +25,8 @@ export function placeIn(dir: string, token: string, log: Log): Place {
     },
     write(marker) {
       try {
-        writeFileSync(`${file}.tmp`, JSON.stringify({ marker }));
+        // flush: после выключения питания файл не должен оказаться пустым; прежний номер не страшен — ядро узнаёт повторы.
+        writeFileSync(`${file}.tmp`, JSON.stringify({ marker }), { flush: true });
         renameSync(`${file}.tmp`, file);
       } catch {
         log.warn('опрос MAX: место чтения не записано, после перезапуска часть сообщений может пропасть');

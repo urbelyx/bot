@@ -150,6 +150,17 @@ describe('опрос под перегрузкой', () => {
     expect(markers).toEqual([null, 3]);
   });
 
+  it('на одном обновлении ошибается сам бот — опрос не встаёт для всех жителей', async () => {
+    const seen: string[] = [];
+    const warned: string[] = [];
+    const markers = await poll([update(1, 'a'), update(2, 'b')], (mid) => {
+      if (mid === 'a') throw new TypeError('неожиданный вид обновления');
+      seen.push(mid);
+    }, true, warned);
+    expect([seen, markers]).toEqual([['b'], [null, 3]]);
+    expect(warned.join()).toContain('отложено');
+  });
+
   it('бот останавливают, а отложенное событие ядро так и не приняло — это видно в журнале', async () => {
     const warned: string[] = [];
     await poll([update(1, 'bad')], () => { throw new HttpFailure(500, 'ядро'); }, true, warned);

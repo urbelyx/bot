@@ -54,8 +54,9 @@ async function take(d: Polling, postponed: Postponed, u: unknown, stop: AbortSig
       }
     });
   } catch (err) {
-    if (!(err instanceof Stuck)) throw err;
-    d.log.warn('опрос MAX: ядро не справилось с одним событием, отложено');
+    // Ядро занято или недоступно — ждать надо всем. Иначе дело в самом событии: на нём падает ядро или ошибся сам бот.
+    if (err instanceof HttpFailure) throw err;
+    d.log.warn('опрос MAX: одно событие не обработано, отложено');
     later(d, postponed, u);
   }
 }
