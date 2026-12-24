@@ -97,7 +97,7 @@ export function whenWebhook(d: Hook): { check: Check; mine: (body: unknown) => b
     return waiting === null ? null : 'по нашему внешнему адресу отвечает другая программа';
   }
 
-  // MAX только что сам прислал событие — значит, и подписка, и адрес в порядке.
-  const check = async () => (Date.now() - heardAt < CHECK_MS ? null : (await subscribed()) ?? (await reachable()));
+  // MAX только что сам прислал событие — значит, адрес в порядке. Подписку смотрим всё равно: её могли снять сразу после этого.
+  const check = async () => (await subscribed()) ?? (Date.now() - heardAt < CHECK_MS ? null : await reachable());
   return { check, mine };
 }

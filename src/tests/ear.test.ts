@@ -70,6 +70,14 @@ describe('вебхук: слышит ли бот жителей', () => {
     expect(hook.mine(ex.text('тест'))).toBe(false);
     expect(await hook.check()).toBeNull();
   });
+
+  it('подписку сняли сразу после события — возвращается при ближайшей же проверке, тишины не ждём', async () => {
+    const urls: string[] = [];
+    const hook = whenWebhook({ max: fakeMax(urls), url: OURS, secret: SECRET, log, fetch: nobody });
+    hook.mine(ex.text('тест'));
+    await hook.check();
+    expect(urls).toEqual([OURS]);
+  });
 });
 
 describe('опрос: слышит ли бот жителей', () => {
