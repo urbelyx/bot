@@ -37,6 +37,7 @@ export function coreClient(baseUrl: string, key: string, f: Fetch = fetch): Core
     async result(id, r) {
       await call('ядро: результат', `/channel/outbox/${encodeURIComponent(id)}/result`, { method: 'POST', body: JSON.stringify(r) });
     },
-    healthy: () => call('ядро: здоровье', '/health', { method: 'GET' }, 5000).then(() => true, () => false),
+    // Базы нет, а ядро живо — /health всё равно отвечает 200; об отказе говорит только status.
+    healthy: () => call('ядро: здоровье', '/health', { method: 'GET' }, 5000).then((b) => (b as { status?: unknown } | null)?.status === 'ok', () => false),
   };
 }

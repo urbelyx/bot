@@ -1,6 +1,6 @@
 // Перегрузка: ядро отвечает 429 или пропадает. Ничего не теряется, жителю не пишем дважды, порядок в чате сохраняется.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CoreClient } from '../core/client.ts';
+import { coreClient, type CoreClient } from '../core/client.ts';
 import { HttpFailure, requestJson } from '../http.ts';
 import type { MaxClient } from '../max/client.ts';
 import { pumpOnce, type Outbound } from '../outbound.ts';
@@ -165,6 +165,12 @@ describe('опрос под перегрузкой', () => {
     const warned: string[] = [];
     await poll([update(1, 'bad')], () => { throw new HttpFailure(500, 'ядро'); }, true, warned);
     expect(warned.at(-1)).toContain('не принято событий: 1');
+  });
+
+  it('ядро отвечает, а базы у него нет — для бота оно неисправно: иначе он отложил бы сообщения всех жителей в память и потерял при перезапуске', async () => {
+    const answers = [{ status: 'ok' }, { status: 'degraded' }, null];
+    const core = coreClient('http://core', 'k', async () => new Response(JSON.stringify(answers.shift())));
+    expect([await core.healthy(), await core.healthy(), await core.healthy()]).toEqual([true, false, false]);
   });
 
   it('база ядра лежит — событие не откладывается, отметка у MAX не двигается', async () => {
