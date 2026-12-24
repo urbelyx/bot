@@ -10,6 +10,8 @@ import type { OutgoingMessage, SendResult } from './types.ts';
 const LANES = 8;
 /** Столько добиваемся, чтобы ядро узнало результат. Меньше двух минут, после которых оно выдаёт сообщение снова. */
 const RESULT_BUDGET_MS = 75_000;
+/** Ядра нет — спрашиваем очередь не реже: вернулось, а житель ждёт ответа об опасности. */
+const PAUSE_CAP_MS = 5000;
 
 /**
  * Что уже отправлено в MAX, а ядро об этом ещё не знает: перегрузка или обрыв. Ядро выдаст такое сообщение снова —
@@ -73,7 +75,7 @@ export async function pumpForever(d: Outbound, stop: AbortSignal): Promise<void>
       d.log.warn(err instanceof Error ? err.message : 'очередь: ошибка');
       const asked = err instanceof HttpFailure ? err.retryAfterMs : null;
       await rest(asked ?? pause, stop);
-      pause = Math.min(pause * 2, 30_000);
+      pause = Math.min(pause * 2, PAUSE_CAP_MS);
     }
   }
 }

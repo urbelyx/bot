@@ -31,6 +31,8 @@ export interface WebhookExtras {
   mine?: (body: unknown) => boolean;
   /** Обновление дошло до бота, хотя его очередь ещё не подошла. */
   arrived?: (u: unknown) => void;
+  /** Ядро не приняло обновление или приняло его: первое бот принесёт ему сам, раньше MAX (held.ts). */
+  held?: { missed: (u: unknown) => void; passed: (u: unknown) => void };
   /** Ядра нет уже долго: держать MAX двадцать секунд незачем, он пришлёт событие снова. */
   down?: () => boolean;
 }
@@ -39,7 +41,7 @@ export interface WebhookExtras {
  * POST /webhook/max: 200 — событие записано в ядре; 503 — не записано (MAX повторит); 401 — чужой.
  * GET /health — бот жив.
  */
-export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<void>, { mine, arrived, down }: WebhookExtras = {}): Server {
+export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<void>, { mine, arrived, held, down }: WebhookExtras = {}): Server {
   const gate = new Gate(LANES);
   const server = createServer((req, res) => {
     // Бот останавливается: ответили и закрыли соединение, иначе остановка ждала бы, пока его закроет MAX.
@@ -57,7 +59,11 @@ export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<
           // Простояли в очереди дольше, чем ждёт MAX: он уже считает событие непринятым и пришлёт его снова.
           if (Date.now() > until) throw new Error('не успели');
           return patiently(until - Date.now(), () => onUpdate(body), down);
+        }).catch((err: unknown) => {
+          held?.missed(body);
+          throw err;
         });
+        held?.passed(body);
         reply(200);
       })
       .catch(() => reply(503));
