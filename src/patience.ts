@@ -3,6 +3,17 @@ import { HttpFailure } from './http.ts';
 
 const sleep = (ms: number) => new Promise<void>((go) => setTimeout(go, ms));
 
+/** Пауза, которую прерывает остановка бота. */
+export const rest = (ms: number, stop: AbortSignal) => new Promise<void>((go) => {
+  const done = () => {
+    clearTimeout(timer);
+    stop.removeEventListener('abort', done);
+    go();
+  };
+  const timer = setTimeout(done, ms);
+  stop.addEventListener('abort', done);
+});
+
 const FIRST_PAUSE_MS = 500;
 const PAUSE_CAP_MS = 15_000;
 

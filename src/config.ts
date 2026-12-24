@@ -9,6 +9,8 @@ export interface Config {
   mode: 'webhook' | 'polling';
   port: number;
   webhookSecret: string | null;
+  /** Папка, где при опросе хранится место чтения; переживает перезапуск. Для вебхука не нужна: недоставленное помнит сам MAX. */
+  stateDir: string | null;
   /** Сколько раз в секунду бот пишет в MAX (сообщения и ответы на кнопки), не больше. */
   maxPerSecond: number;
 }
@@ -36,6 +38,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     mode,
     port: Number(env.PORT ?? 3200),
     webhookSecret: secret,
+    stateDir: mode === 'polling' ? need(env, 'BOT_STATE_DIR') : null,
     maxPerSecond: perSecond,
   };
 }

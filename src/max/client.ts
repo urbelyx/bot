@@ -21,17 +21,17 @@ export interface MaxClient {
   answerCallback(callbackId: string): Promise<void>;
   /** Название группового чата или null. */
   chatTitle(chatId: string): Promise<string | null>;
-  updates(marker: number | null, timeoutSec: number): Promise<{ updates: unknown[]; marker: number | null }>;
+  updates(marker: number | null, timeoutSec: number, stop?: AbortSignal): Promise<{ updates: unknown[]; marker: number | null }>;
   /** Скачать присланный снимок. Токен бота туда не уходит. */
   download(url: string): Promise<Uint8Array>;
 }
 
 /** pace — общий шаг на все запросы к MAX, вместе с опросом: под нагрузкой опрос идёт без пауз и тоже расходует предел. Снимки лежат на другом сервере и сюда не входят. */
 export function maxClient(token: string, baseUrl: string, f: Fetch = fetch, pace: Pace | null = null): MaxClient {
-  const call = (path: string, init: RequestInit, timeoutMs = 15_000) =>
+  const call = (path: string, init: RequestInit, timeoutMs = 15_000, stop?: AbortSignal) =>
     requestJson(f, `MAX ${path.split('?')[0]}`, `${baseUrl}${path}`, {
       ...init, headers: { authorization: token, ...(init.body ? { 'content-type': 'application/json' } : {}) },
-    }, timeoutMs);
+    }, timeoutMs, stop);
   const paced = async (...args: Parameters<typeof call>) => {
     await pace?.turn();
     return call(...args);
@@ -52,10 +52,10 @@ export function maxClient(token: string, baseUrl: string, f: Fetch = fetch, pace
       const body = (await paced(`/chats/${encodeURIComponent(chatId)}`, { method: 'GET' }, 3000)) as { title?: unknown } | null;
       return typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : null;
     },
-    async updates(marker, timeoutSec) {
+    async updates(marker, timeoutSec, stop) {
       const q = new URLSearchParams({ timeout: String(timeoutSec), limit: '100', types: UPDATE_TYPES.join(',') });
       if (marker !== null) q.set('marker', String(marker));
-      const body = (await paced(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000)) as { updates?: unknown[]; marker?: number };
+      const body = (await paced(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000, stop)) as { updates?: unknown[]; marker?: number };
       return { updates: body?.updates ?? [], marker: body?.marker ?? marker };
     },
     async download(url) {

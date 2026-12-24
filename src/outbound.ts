@@ -3,7 +3,7 @@ import type { CoreClient } from './core/client.ts';
 import { HttpFailure } from './http.ts';
 import type { Log } from './inbound.ts';
 import type { MaxClient } from './max/client.ts';
-import { byKey, patiently } from './patience.ts';
+import { byKey, patiently, rest } from './patience.ts';
 import type { OutgoingMessage, SendResult } from './types.ts';
 
 /** Сколько диалогов обслуживаем сразу. Внутри диалога порядок строгий. */
@@ -49,8 +49,8 @@ async function handOver(d: Outbound, m: OutgoingMessage): Promise<boolean> {
 }
 
 /** Один круг: длинный опрос очереди и отправка. Возвращает, сколько отправлено. */
-export async function pumpOnce(d: Outbound, waitSec: number): Promise<number> {
-  const items = await d.core.outbox(waitSec);
+export async function pumpOnce(d: Outbound, waitSec: number, stop?: AbortSignal): Promise<number> {
+  const items = await d.core.outbox(waitSec, stop);
   let sent = 0;
   await byKey(items, (m) => m.chatId, LANES, async (m) => {
     if (await handOver(d, m)) sent++;
@@ -58,16 +58,18 @@ export async function pumpOnce(d: Outbound, waitSec: number): Promise<number> {
   return sent;
 }
 
+/** Остановка прерывает только ожидание: выданное ядром отправляется до конца, иначе житель получил бы это дважды или на две минуты позже. */
 export async function pumpForever(d: Outbound, stop: AbortSignal): Promise<void> {
   let pause = 1000;
   while (!stop.aborted) {
     try {
-      await pumpOnce(d, 25);
+      await pumpOnce(d, 25, stop);
       pause = 1000;
     } catch (err) {
+      if (stop.aborted) return;
       d.log.warn(err instanceof Error ? err.message : 'очередь: ошибка');
       const asked = err instanceof HttpFailure ? err.retryAfterMs : null;
-      await new Promise((r) => setTimeout(r, asked ?? pause));
+      await rest(asked ?? pause, stop);
       pause = Math.min(pause * 2, 30_000);
     }
   }

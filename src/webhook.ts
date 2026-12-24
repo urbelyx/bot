@@ -32,8 +32,9 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
  */
 export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<void>): Server {
   const gate = new Gate(LANES);
-  return createServer((req, res) => {
-    const reply = (code: number) => res.writeHead(code).end();
+  const server = createServer((req, res) => {
+    // Бот останавливается: ответили и закрыли соединение, иначе остановка ждала бы, пока его закроет MAX.
+    const reply = (code: number) => res.writeHead(code, server.listening ? {} : { connection: 'close' }).end();
     if (req.method === 'GET' && req.url === '/health') return reply(200);
     if (req.method !== 'POST' || req.url !== '/webhook/max') return reply(404);
     const header = req.headers['x-max-bot-api-secret'];
@@ -50,4 +51,5 @@ export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<
       })
       .catch(() => reply(503));
   });
+  return server;
 }
