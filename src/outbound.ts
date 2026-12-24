@@ -22,6 +22,8 @@ export interface Outbound {
   core: CoreClient;
   log: Log;
   unreported: Unreported;
+  /** Бот не слышит жителей (ear.ts). */
+  silent: () => boolean;
 }
 
 async function deliver(d: Outbound, m: OutgoingMessage): Promise<SendResult> {
@@ -30,7 +32,8 @@ async function deliver(d: Outbound, m: OutgoingMessage): Promise<SendResult> {
     return { ok: true, error: null, retry: false };
   } catch (err) {
     const f = err instanceof HttpFailure ? err : new HttpFailure(0, 'MAX');
-    return { ok: false, error: f.message, retry: f.temporary };
+    // 401 — дело в токене бота, а не в жителе: токен исправят, и сообщение уйдёт.
+    return { ok: false, error: f.message, retry: f.temporary || f.status === 401 };
   }
 }
 
@@ -50,7 +53,7 @@ async function handOver(d: Outbound, m: OutgoingMessage): Promise<boolean> {
 
 /** Один круг: длинный опрос очереди и отправка. Возвращает, сколько отправлено. */
 export async function pumpOnce(d: Outbound, waitSec: number, stop?: AbortSignal): Promise<number> {
-  const items = await d.core.outbox(waitSec, stop);
+  const items = await d.core.outbox(waitSec, d.silent(), stop);
   let sent = 0;
   await byKey(items, (m) => m.chatId, LANES, async (m) => {
     if (await handOver(d, m)) sent++;

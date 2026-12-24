@@ -109,12 +109,12 @@ describe('остановка при отправке и вебхуке', () => {
     const sent: string[] = [];
     const reported: string[] = [];
     let polls = 0;
-    const core = { outbox: async (_w: number, s: AbortSignal) => (++polls === 1 ? items : stopped(s)), result: async (id: string) => void reported.push(id) } as unknown as CoreClient;
+    const core = { outbox: async (_w: number, _silent: boolean, s: AbortSignal) => (++polls === 1 ? items : stopped(s)), result: async (id: string) => void reported.push(id) } as unknown as CoreClient;
     const max = { send: async (_c: string, text: string) => { if (text === 'o1') stop.abort(); sent.push(text); } } as unknown as MaxClient;
-    await pumpForever({ max, core, log, unreported: new Map() }, stop.signal);
+    await pumpForever({ max, core, log, unreported: new Map(), silent: () => false }, stop.signal);
     expect([sent, reported, polls]).toEqual([['o1', 'o2', 'o3'], ['o1', 'o2', 'o3'], 1]);
     const waiting = new AbortController();
-    const idle = pumpForever({ max, core, log, unreported: new Map() }, waiting.signal);
+    const idle = pumpForever({ max, core, log, unreported: new Map(), silent: () => false }, waiting.signal);
     waiting.abort();
     await idle;
     expect(warned).toEqual([]);

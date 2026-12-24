@@ -28,9 +28,9 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 /**
  * POST /webhook/max: 200 — событие передано ядру; 503 — ядро недоступно (MAX повторит); 401 — чужой.
- * GET /health — бот жив.
+ * GET /health — бот жив. mine — это событие бот послал себе сам, чтобы проверить дорогу (ear.ts).
  */
-export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<void>): Server {
+export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<void>, mine: (body: unknown) => boolean = () => false): Server {
   const gate = new Gate(LANES);
   const server = createServer((req, res) => {
     // Бот останавливается: ответили и закрыли соединение, иначе остановка ждала бы, пока его закроет MAX.
@@ -41,6 +41,7 @@ export function webhookServer(secret: string, onUpdate: (u: unknown) => Promise<
     if (!sameSecret(Array.isArray(header) ? header[0] : header, secret)) return reply(401);
     readBody(req)
       .then(async (body) => {
+        if (mine(body)) return reply(200);
         const until = Date.now() + ANSWER_BUDGET_MS;
         await gate.run(async () => {
           // Простояли в очереди дольше, чем ждёт MAX: он уже считает событие непринятым и пришлёт его снова.

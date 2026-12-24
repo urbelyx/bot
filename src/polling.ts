@@ -26,6 +26,8 @@ export interface Polling {
   healthy: () => Promise<boolean>;
   place: Place;
   log: Log;
+  /** MAX ответил на опрос. */
+  answered?: () => void;
 }
 
 /** Отложенные события. Только в памяти: место чтения уже ушло дальше, и перезапуск бота их теряет. */
@@ -70,6 +72,7 @@ export async function pollForever(d: Polling, stop: AbortSignal): Promise<void> 
   while (!stop.aborted) {
     try {
       const page = await d.max.updates(marker, 30, stop);
+      d.answered?.();
       // Маркер двигается только после того, как ядро приняло все обновления пачки (или одно неудачное отложено).
       await byKey(page.updates, chatIdOf, LANES, (u) => take(d, postponed, u, stop));
       if (page.marker !== null && page.marker !== marker) d.place.write(page.marker);

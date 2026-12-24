@@ -19,7 +19,7 @@ function outbound(batches: OutgoingMessage[][], result: (id: string) => Promise<
   const d: Outbound = {
     max: { send: async (_c: string, text: string) => void sent.push(text) } as unknown as MaxClient,
     core: { outbox: async () => batches.shift() ?? [], result } as unknown as CoreClient,
-    log: { warn: () => {} }, unreported: new Map(),
+    log: { warn: () => {} }, unreported: new Map(), silent: () => false,
   };
   return { d, sent };
 }

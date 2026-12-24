@@ -2,6 +2,7 @@
 import { once } from 'node:events';
 import { readConfig } from './config.ts';
 import { coreClient } from './core/client.ts';
+import { Ear, whenPolling, whenWebhook } from './ear.ts';
 import { handleUpdate, type Log } from './inbound.ts';
 import { maxClient } from './max/client.ts';
 import { ChatTitles } from './max/titles.ts';
@@ -21,16 +22,23 @@ const stop = new AbortController();
 /** Столько при остановке доводим начатое; нового не берём. Docker через 10 секунд убивает. */
 const FINISH_MS = 8000;
 
-const work: Promise<unknown>[] = [pumpForever({ max, core, log, unreported: new Map() }, stop.signal)];
+const work: Promise<unknown>[] = [];
+let ear: Ear;
 if (cfg.mode === 'webhook') {
-  const server = webhookServer(cfg.webhookSecret!, onUpdate).listen(cfg.port);
+  const { check, mine } = whenWebhook({ max, url: cfg.webhookUrl!, secret: cfg.webhookSecret!, log });
+  ear = new Ear(check, log);
+  const server = webhookServer(cfg.webhookSecret!, onUpdate, mine).listen(cfg.port);
   work.push(once(server, 'close'));
   stop.signal.addEventListener('abort', () => server.close());
   log.warn(`бот: вебхук на порту ${cfg.port}`);
 } else {
-  work.push(pollForever({ max, onUpdate, healthy: core.healthy, log, place: placeIn(cfg.stateDir!, cfg.maxToken, log) }, stop.signal));
+  let answeredAt = Date.now();
+  ear = new Ear(whenPolling(max, () => answeredAt), log);
+  const place = placeIn(cfg.stateDir!, cfg.maxToken, log);
+  work.push(pollForever({ max, onUpdate, healthy: core.healthy, log, place, answered: () => { answeredAt = Date.now(); } }, stop.signal));
   log.warn('бот: опрос MAX');
 }
+work.push(ear.listen(stop.signal), pumpForever({ max, core, log, unreported: new Map(), silent: () => ear.silent }, stop.signal));
 
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.once(sig, () => {
