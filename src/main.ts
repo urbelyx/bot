@@ -43,7 +43,7 @@ if (cfg.mode === 'webhook') {
   const { check, mine } = whenWebhook({ max, url: cfg.webhookUrl!, secret: cfg.webhookSecret!, log });
   ear = new Ear(check, log);
   const held = new Held({ adapt: (u) => adaptUpdate(u, cfg.maxToken), onUpdate, healthy: core.healthy });
-  const server = webhookServer(cfg.webhookSecret!, onUpdate, { mine, arrived, held, down }).listen(cfg.port);
+  const server = webhookServer(cfg.webhookSecret!, onUpdate, { mine, arrived, held, down, healthy: core.healthy }).listen(cfg.port);
   work.push(once(server, 'close'), held.deliver(stop.signal));
   stop.signal.addEventListener('abort', () => server.close());
   log.warn(`бот: вебхук на порту ${cfg.port}`);

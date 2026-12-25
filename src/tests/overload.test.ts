@@ -119,14 +119,14 @@ describe('очередь под перегрузкой', () => {
   });
 });
 
-/** Опрос одной пачки: потом MAX молчит, и опрос останавливается. */
-async function poll(updates: unknown[], onUpdate: (mid: string) => void, healthy = true, warned: string[] = []) {
+/** Опрос одной пачки: потом MAX молчит, и через quietSec опрос останавливается. */
+async function poll(updates: unknown[], onUpdate: (mid: string) => void, healthy = true, warned: string[] = [], quietSec = 0) {
   const stop = new AbortController();
   const markers: (number | null)[] = [];
   const max = { updates: async (m: number | null) => {
     markers.push(m);
     const first = markers.length === 1;
-    if (!first) stop.abort();
+    if (!first) await new Promise((go) => setTimeout(go, quietSec * 1000)).then(() => stop.abort());
     return { updates: first ? updates : [], marker: 3 };
   } } as unknown as MaxClient;
   const handle = async (u: unknown) => onUpdate((u as ReturnType<typeof update>).message.body.mid);
@@ -153,7 +153,7 @@ describe('опрос под перегрузкой', () => {
     const markers = await poll([update(1, 'bad'), update(2, 'ok')], (mid) => {
       if (mid === 'bad' && broken-- > 0) throw new HttpFailure(500, 'ядро');
       seen.push(mid);
-    });
+    }, true, [], 200);
     expect(seen).toEqual(['ok', 'bad']);
     expect(markers).toEqual([null, 3]);
   });
@@ -171,7 +171,7 @@ describe('опрос под перегрузкой', () => {
 
   it('бот останавливают, а отложенное событие ядро так и не приняло — это видно в журнале', async () => {
     const warned: string[] = [];
-    await poll([update(1, 'bad'), update(2, 'ok')], (mid) => { if (mid === 'bad') throw new HttpFailure(500, 'ядро'); }, true, warned);
+    await poll([update(1, 'bad')], () => { throw new HttpFailure(500, 'ядро'); }, true, warned);
     expect(warned.at(-1)).toContain('не принято событий: 1');
   });
 

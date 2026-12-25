@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adaptUpdate } from '../max/adapt.ts';
 import { BUILT_IN, Outage } from '../outage.ts';
+import { placeIn } from '../place.ts';
 import { NOT_SAVED } from '../presses.ts';
 import * as ex from './examples.ts';
 import { MEMO, Stand } from './stand.ts';
@@ -156,27 +157,28 @@ describe('ответ на нажатие кнопки', () => {
 });
 
 describe('что бот откладывает, а что держит', () => {
-  it('[5-39] ядро живо, но не записывает (кончилось место у базы): бот ничего не откладывает в память, перезапуск не теряет', async () => {
+  it('[5-39] ядро живо, но не записывает (кончилось место у базы): место чтения стоит на первом непринятом, перезапуск не теряет', async () => {
     s.state = 'full';
     s.text(2, 'а');
     s.text(3, 'б');
     await s.seconds(600);
-    expect(s.warned.join('\n')).not.toContain('отложено');
+    expect(placeIn(s.dir, ex.TOKEN, { warn: () => {} }).read()).toBe(1);
     await s.restart();
     s.state = 'ok';
     await s.seconds(60);
     expect([...s.accepted].sort()).toEqual(['а', 'б', 'первое']);
   });
 
-  it('[5-40] ядро падает на одном событии: когда приняты другие, оно отложено, и опрос идёт дальше', async () => {
+  it('[5-40] ядро падает на одном событии: оно отложено, и опрос идёт дальше, даже если других пока нет', async () => {
     s.poison = 'плохое';
     s.text(2, 'плохое');
-    await s.seconds(100);
-    expect(s.warned.join('\n')).not.toContain('отложено');
+    await s.seconds(10);
+    expect(s.warned.join('\n')).toContain('отложено');
     s.text(3, 'хорошее');
-    await s.seconds(100);
+    await s.seconds(1);
+    expect(s.accepted).toEqual(['первое', 'хорошее']);
     s.text(4, 'следующее');
-    await s.seconds(5);
+    await s.seconds(1);
     expect(s.accepted).toEqual(['первое', 'хорошее', 'следующее']);
     s.poison = null;
     await s.seconds(120);
