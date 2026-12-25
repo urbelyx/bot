@@ -104,8 +104,18 @@ export function adaptUpdate(update: unknown, token: string): ChannelEvent | null
   }
 }
 
-/** Номер нажатия кнопки — MAX ждёт ответа на него, иначе у жителя крутится часики. */
+/** Дольше на часики у кнопки никто не смотрит. Старое нажатие бот получает после перезапуска, и отвечать на него — только занимать MAX. */
+const PRESS_FRESH_MS = 60_000;
+
+/** Номер нажатия кнопки — MAX ждёт ответа на него, иначе у жителя крутится часики. null — это не нажатие или ответа уже не ждут. */
 export function callbackIdOf(update: unknown): string | null {
   const u = obj(update);
-  return u.update_type === 'message_callback' ? str(obj(u.callback).callback_id) : null;
+  if (u.update_type !== 'message_callback') return null;
+  return typeof u.timestamp === 'number' && Date.now() - u.timestamp > PRESS_FRESH_MS ? null : str(obj(u.callback).callback_id);
+}
+
+/** Чат обновления: события одного чата идут ядру по порядку. */
+export function chatIdOf(update: unknown): string {
+  const u = obj(update);
+  return str(obj(obj(u.message).recipient).chat_id) ?? str(u.chat_id) ?? '';
 }

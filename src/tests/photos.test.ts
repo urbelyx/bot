@@ -6,6 +6,7 @@ import { HttpFailure } from '../http.ts';
 import { handleUpdate } from '../inbound.ts';
 import { maxClient, type MaxClient } from '../max/client.ts';
 import { ChatTitles } from '../max/titles.ts';
+import { Presses } from '../presses.ts';
 import type { ChannelEvent } from '../types.ts';
 import * as ex from './examples.ts';
 
@@ -21,7 +22,7 @@ async function run(update: object, download: MaxClient['download'], photo: CoreC
   const events: ChannelEvent[] = [];
   const max = { download, chatTitle: async () => null } as unknown as MaxClient;
   const core = { photo, event: async (e: ChannelEvent) => { events.push(e); } } as unknown as CoreClient;
-  await handleUpdate(update, { max, core, titles: new ChatTitles(max), token: ex.TOKEN, log: { warn: () => {} } });
+  await handleUpdate(update, { max, core, titles: new ChatTitles(max), presses: new Presses(max, { warn: () => {} }), token: ex.TOKEN, log: { warn: () => {} } });
   return events;
 }
 
