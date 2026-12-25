@@ -40,8 +40,15 @@ export interface Polling {
 }
 
 class Poller {
-  /** Отложенные события. Только в памяти: место чтения уже ушло дальше, и перезапуск бота их теряет. */
-  readonly postponed = new Set<unknown>();
+  /**
+   * Отложенные события и место чтения, с которого MAX их отдал. Сами события только в памяти, но записанное место дальше первого
+   * из них не уходит: после перезапуска бота MAX отдаст их снова, а принятое ядро узнает по номеру.
+   */
+  private readonly postponed = new Map<unknown, number | null>();
+  /** Откуда прочитана нынешняя пачка, откуда читать следующую и что записано. */
+  private from: number | null;
+  private next: number | null = null;
+  private written: number | null;
   /** Сколько событий ядро приняло и сколько неудач было с последнего принятого. */
   private accepted = 0;
   private failures = 0;
@@ -52,15 +59,35 @@ class Poller {
   constructor(d: Polling, stop: AbortSignal) {
     this.d = d;
     this.stop = stop;
+    this.from = this.written = d.place.read();
   }
+
+  get marker(): number | null { return this.from; }
+  get waiting(): number { return this.postponed.size; }
 
   down = () => this.d.down?.() ?? false;
 
   /** Маркер двигается, только если это закончилось без ошибки: каждое событие ядро приняло или одно неудачное отложено. */
-  async page(updates: unknown[]): Promise<void> {
+  async page({ updates, marker }: { updates: unknown[]; marker: number | null }): Promise<void> {
     this.failures = 0;
     for (const u of updates) this.d.arrived?.(u);
     await byKey(updates, chatIdOf, LANES, (u) => this.take(u));
+    this.from = this.next = marker;
+    this.keep();
+  }
+
+  /** Прежнее место MAX не принял: читаем с последнего обновления. */
+  restart(): void {
+    this.from = null;
+  }
+
+  /** Записать место чтения. У самой первой пачки в жизни бота его нет (null), и держаться там не за что. */
+  private keep(): void {
+    const held = [...this.postponed.values()].filter((m) => m !== null);
+    const place = held.length > 0 ? Math.min(...held) : this.next;
+    if (place === null || place === this.written) return;
+    this.d.place.write(place);
+    this.written = place;
   }
 
   private async take(u: unknown): Promise<void> {
@@ -107,27 +134,32 @@ class Poller {
 
   /** Вернуться к отложенному событию позже, никого не задерживая. */
   private later(u: unknown, left = RETRIES, pause = RETRY_FIRST_MS): void {
-    this.postponed.add(u);
-    if (left === 0) return this.d.log.warn('опрос MAX: событие так и не принято ядром, обращение жителя надо разобрать вручную');
+    if (!this.postponed.has(u)) this.postponed.set(u, this.from);
+    if (left === 0) {
+      this.d.log.warn('опрос MAX: событие так и не принято ядром, обращение жителя надо разобрать вручную');
+      return this.settled(u);
+    }
     setTimeout(() => {
-      this.d.onUpdate(u).then(() => this.postponed.delete(u), () => this.later(u, left - 1, pause * RETRY_GROWTH));
+      this.d.onUpdate(u).then(() => this.settled(u), () => this.later(u, left - 1, pause * RETRY_GROWTH));
     }, pause).unref();
+  }
+
+  private settled(u: unknown): void {
+    this.postponed.delete(u);
+    this.keep();
   }
 }
 
 export async function pollForever(d: Polling, stop: AbortSignal): Promise<void> {
   const poller = new Poller(d, stop);
-  let marker = d.place.read();
   /** Номер с прошлого запуска MAX может уже не знать; номер, который он сам только что дал, — нет. */
-  let old = marker !== null;
+  let old = poller.marker !== null;
   let pause = 1000;
   while (!stop.aborted) {
     try {
-      const page = await d.max.updates(marker, 30, stop, poller.down() ? OUTAGE_LIMIT : undefined);
+      const page = await d.max.updates(poller.marker, 30, stop, poller.down() ? OUTAGE_LIMIT : undefined);
       d.answered?.();
-      await poller.page(page.updates);
-      if (page.marker !== null && page.marker !== marker) d.place.write(page.marker);
-      marker = page.marker;
+      await poller.page(page);
       old = false;
       pause = 1000;
     } catch (err) {
@@ -135,12 +167,12 @@ export async function pollForever(d: Polling, stop: AbortSignal): Promise<void> 
       d.log.warn(err instanceof Error ? err.message : 'опрос MAX: ошибка');
       if (old && err instanceof HttpFailure && err.status === 400) {
         d.log.warn('опрос MAX: прежнее место чтения не принято, начинаем с последнего обновления');
-        marker = null;
+        poller.restart();
         old = false;
       }
       await rest(poller.down() ? OUTAGE_PAUSE_MS : pause, stop);
       pause = Math.min(pause * 2, 30_000);
     }
   }
-  if (poller.postponed.size > 0) d.log.warn(`опрос MAX: остановка, ядром не принято событий: ${poller.postponed.size}, обращения жителей надо разобрать вручную`);
+  if (poller.waiting > 0) d.log.warn(`опрос MAX: остановка, ядром не принято событий: ${poller.waiting}; после запуска MAX отдаст их снова`);
 }

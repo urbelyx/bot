@@ -50,7 +50,7 @@ const log = { warn: () => {} };
 describe('бот', () => {
   it('кнопка: ответ MAX на нажатие и событие ядру', async () => {
     const f = fakes();
-    await handleUpdate(ex.callback, { ...f, token: ex.TOKEN, log });
+    await handleUpdate({ ...ex.callback, timestamp: Date.now() }, { ...f, token: ex.TOKEN, log });
     expect(f.answered).toEqual(['cb.1: Получено']);
     expect(f.events[0]).toMatchObject({ kind: 'button', button: 'hz:yes' });
   });

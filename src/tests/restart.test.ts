@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readConfig } from '../config.ts';
 import type { CoreClient } from '../core/client.ts';
 import { HttpFailure } from '../http.ts';
@@ -65,6 +65,55 @@ describe('перезапуск при опросе MAX', () => {
     await life(max, (mid, stop) => { done.push(mid); if (mid === 'b') stop(); });
     expect(done).toEqual(['a', 'a', 'b']); // повтор «a» ядро узнаёт по номеру события
     expect(asked).toEqual([0, 0]);
+  });
+});
+
+describe('перезапуск, пока ядро не принимает одно событие', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** MAX отдаёт пачку «bad, a», потом «b, c»; bad ядро не принимает, пока broken() — да. Бот живёт ms миллисекунд и пропадает без предупреждения. */
+  async function lives(ms: number, broken: () => boolean, taken: string[], events: unknown[]) {
+    const { asked, max } = fakeMax(events);
+    const stop = new AbortController();
+    const onUpdate = async (u: unknown) => {
+      if (midOf(u) === 'bad' && broken()) throw new HttpFailure(500, 'ядро');
+      taken.push(midOf(u));
+    };
+    const work = pollForever({ max, onUpdate, healthy: async () => true, log, place: placeIn(dir, 'токен', log) }, stop.signal);
+    await vi.advanceTimersByTimeAsync(ms);
+    const kept = placeIn(dir, 'токен', log).read();
+    stop.abort();
+    vi.clearAllTimers();
+    await work;
+    return { asked, kept };
+  }
+  const events = [update(1, 'bad'), update(2, 'a'), update(3, 'b'), update(4, 'c')];
+
+  it('[6-1] событие отложено, остальные приняты, бота убили — после запуска MAX отдаёт отложенное снова, и оно доходит', async () => {
+    placeIn(dir, 'токен', log).write(0);
+    const taken: string[] = [];
+    const first = await lives(30_000, () => true, taken, events);
+    expect(taken).toEqual(['a', 'b', 'c']);
+    expect([first.asked, first.kept]).toEqual([[0, 2, 4], 0]);
+    const second = await lives(30_000, () => false, taken, events);
+    expect(taken.filter((mid) => mid === 'bad')).toHaveLength(1);
+    expect([second.asked, second.kept]).toEqual([[0, 2, 4], 4]);
+  });
+
+  it('[6-2] отложенное дошло без перезапуска — место чтения догоняет, лишнего после запуска MAX не отдаёт', async () => {
+    placeIn(dir, 'токен', log).write(0);
+    const taken: string[] = [];
+    const from = Date.now();
+    const { kept } = await lives(90_000, () => Date.now() - from < 45_000, taken, events);
+    expect([taken, kept]).toEqual([['a', 'b', 'c', 'bad'], 4]);
+  });
+
+  it('[6-3] ядро не взяло событие ни с одной попытки за четыре дня — место чтения отпускаем, в журнале просьба разобрать', async () => {
+    placeIn(dir, 'токен', log).write(0);
+    const { kept } = await lives(6 * 86_400_000, () => true, [], events);
+    expect(kept).toBe(4);
+    expect(warned.join()).toContain('разобрать вручную');
   });
 });
 
