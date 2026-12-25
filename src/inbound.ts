@@ -17,7 +17,8 @@ export interface Log {
  */
 export async function handleUpdate(update: unknown, deps: { max: MaxClient; core: CoreClient; titles: ChatTitles; token: string; log: Log }): Promise<void> {
   const callbackId = callbackIdOf(update);
-  if (callbackId) await deps.max.answerCallback(callbackId).catch(() => deps.log.warn('MAX: ответ на кнопку не принят'));
+  // Ядро не ждёт, пока MAX примет ответ на кнопку: на пике это лишняя задержка для жителя.
+  if (callbackId) void deps.max.answerCallback(callbackId).catch(() => deps.log.warn('MAX: ответ на кнопку не принят'));
   const event = adaptUpdate(update, deps.token);
   if (!event) return;
   if (event.chat.kind === 'group' && event.kind !== 'chat_left') {

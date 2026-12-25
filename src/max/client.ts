@@ -1,5 +1,6 @@
 // Запросы к MAX Bot API. Токен — только из окружения.
 import { HttpFailure, requestBytes, requestJson, type Fetch } from '../http.ts';
+import type { Pace } from '../patience.ts';
 import type { Button } from '../types.ts';
 import { keyboard } from './markup.ts';
 
@@ -20,37 +21,53 @@ export interface MaxClient {
   answerCallback(callbackId: string): Promise<void>;
   /** Название группового чата или null. */
   chatTitle(chatId: string): Promise<string | null>;
-  updates(marker: number | null, timeoutSec: number): Promise<{ updates: unknown[]; marker: number | null }>;
+  updates(marker: number | null, timeoutSec: number, stop?: AbortSignal): Promise<{ updates: unknown[]; marker: number | null }>;
+  /** Адреса, на которые MAX присылает события этого бота. */
+  subscriptions(): Promise<string[]>;
+  subscribe(url: string, secret: string): Promise<void>;
   /** Скачать присланный снимок. Токен бота туда не уходит. */
   download(url: string): Promise<Uint8Array>;
 }
 
-export function maxClient(token: string, baseUrl: string, f: Fetch = fetch): MaxClient {
-  const call = (path: string, init: RequestInit, timeoutMs = 15_000) =>
+/** pace — общий шаг на все запросы к MAX, вместе с опросом: под нагрузкой опрос идёт без пауз и тоже расходует предел. Снимки лежат на другом сервере и сюда не входят. */
+export function maxClient(token: string, baseUrl: string, f: Fetch = fetch, pace: Pace | null = null): MaxClient {
+  const call = (path: string, init: RequestInit, timeoutMs = 15_000, stop?: AbortSignal) =>
     requestJson(f, `MAX ${path.split('?')[0]}`, `${baseUrl}${path}`, {
       ...init, headers: { authorization: token, ...(init.body ? { 'content-type': 'application/json' } : {}) },
-    }, timeoutMs);
+    }, timeoutMs, stop);
+  const paced = async (...args: Parameters<typeof call>) => {
+    await pace?.turn();
+    return call(...args);
+  };
   return {
     async send(chatId, text, buttons) {
       const attachments = keyboard(buttons);
-      await call(`/messages?chat_id=${encodeURIComponent(chatId)}`, {
+      await paced(`/messages?chat_id=${encodeURIComponent(chatId)}`, {
         method: 'POST', body: JSON.stringify({ text, ...(attachments ? { attachments } : {}) }),
       });
     },
     async answerCallback(callbackId) {
-      await call(`/answers?callback_id=${encodeURIComponent(callbackId)}`, {
+      await paced(`/answers?callback_id=${encodeURIComponent(callbackId)}`, {
         method: 'POST', body: JSON.stringify({ notification: 'Принято' }),
       });
     },
     async chatTitle(chatId) {
-      const body = (await call(`/chats/${encodeURIComponent(chatId)}`, { method: 'GET' }, 3000)) as { title?: unknown } | null;
+      const body = (await paced(`/chats/${encodeURIComponent(chatId)}`, { method: 'GET' }, 3000)) as { title?: unknown } | null;
       return typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : null;
     },
-    async updates(marker, timeoutSec) {
+    async updates(marker, timeoutSec, stop) {
       const q = new URLSearchParams({ timeout: String(timeoutSec), limit: '100', types: UPDATE_TYPES.join(',') });
       if (marker !== null) q.set('marker', String(marker));
-      const body = (await call(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000)) as { updates?: unknown[]; marker?: number };
+      const body = (await paced(`/updates?${q}`, { method: 'GET' }, (timeoutSec + 10) * 1000, stop)) as { updates?: unknown[]; marker?: number };
       return { updates: body?.updates ?? [], marker: body?.marker ?? marker };
+    },
+    async subscriptions() {
+      const body = (await paced('/subscriptions', { method: 'GET' })) as { subscriptions?: { url?: unknown }[] } | null;
+      return (body?.subscriptions ?? []).flatMap((x) => (typeof x.url === 'string' ? [x.url] : []));
+    },
+    async subscribe(url, secret) {
+      const body = (await paced('/subscriptions', { method: 'POST', body: JSON.stringify({ url, secret, update_types: UPDATE_TYPES }) })) as { success?: unknown } | null;
+      if (body?.success === false) throw new HttpFailure(400, 'MAX подписка');
     },
     async download(url) {
       if (!isPublicHttps(url)) throw new HttpFailure(400, 'MAX фото');

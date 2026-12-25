@@ -31,14 +31,17 @@ function fakes(failSend?: number, noTitle = false, coreStatus = 0) {
     async chatTitle(id) { asked.push(id); if (noTitle) throw new HttpFailure(404, 'MAX /chats'); return 'Соседи, Выдуманная 15'; },
     async download() { return JPEG; },
     async updates() { return { updates: [], marker: null }; },
+    async subscriptions() { return []; },
+    async subscribe() {},
   };
   const core: CoreClient = {
     async event(e) { if (coreStatus) throw new HttpFailure(coreStatus, 'ядро: событие'); events.push(e); },
     async photo(eventId, index) { return `${eventId}#${index}`; },
     async outbox() { return queue.splice(0); },
     async result(id, r) { results.push([id, r]); },
+    async healthy() { return true; },
   };
-  return { max, core, titles: new ChatTitles(max), events, results, sent, answered, asked };
+  return { max, core, log, unreported: new Map<string, SendResult>(), silent: () => false, titles: new ChatTitles(max), events, results, sent, answered, asked };
 }
 const log = { warn: () => {} };
 

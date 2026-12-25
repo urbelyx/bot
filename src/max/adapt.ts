@@ -109,3 +109,9 @@ export function callbackIdOf(update: unknown): string | null {
   const u = obj(update);
   return u.update_type === 'message_callback' ? str(obj(u.callback).callback_id) : null;
 }
+
+/** Чат обновления: события одного чата идут ядру по порядку. */
+export function chatIdOf(update: unknown): string {
+  const u = obj(update);
+  return str(obj(obj(u.message).recipient).chat_id) ?? str(u.chat_id) ?? '';
+}
