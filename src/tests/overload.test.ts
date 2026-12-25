@@ -1,12 +1,19 @@
 // Перегрузка: ядро отвечает 429 или пропадает. Ничего не теряется, жителю не пишем дважды, порядок в чате сохраняется.
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CoreClient } from '../core/client.ts';
+import { coreClient, type CoreClient } from '../core/client.ts';
 import { HttpFailure, requestJson } from '../http.ts';
+import { handleUpdate } from '../inbound.ts';
 import type { MaxClient } from '../max/client.ts';
+import { ChatTitles } from '../max/titles.ts';
 import { pumpOnce, type Outbound } from '../outbound.ts';
 import { byKey, Gate, Pace, patiently } from '../patience.ts';
+import { placeIn } from '../place.ts';
 import { pollForever } from '../polling.ts';
 import type { OutgoingMessage } from '../types.ts';
+import * as ex from './examples.ts';
 
 const busy = (sec: number | null = null) => new HttpFailure(429, 'ядро', sec === null ? null : sec * 1000);
 const message = (id: string, chatId: string): OutgoingMessage => ({ id, channel: 'max', chatId, text: id, buttons: [], createdAt: '2026-12-14T00:00:00Z' });
@@ -167,8 +174,68 @@ describe('опрос под перегрузкой', () => {
     expect(warned.at(-1)).toContain('не принято событий: 1');
   });
 
+  it('[5-H1] ядро отвечает, а базы у него нет — для бота оно неисправно: иначе он отложил бы сообщения всех жителей в память и потерял при перезапуске', async () => {
+    const answers = [{ status: 'ok' }, { status: 'degraded' }, null];
+    const core = coreClient('http://core', 'k', async () => new Response(JSON.stringify(answers.shift())));
+    expect([await core.healthy(), await core.healthy(), await core.healthy()]).toEqual([true, false, false]);
+  });
+
   it('база ядра лежит — событие не откладывается, отметка у MAX не двигается', async () => {
     const markers = await poll([update(1, 'a')], () => { throw new HttpFailure(500, 'ядро'); }, false);
     expect(markers[1]).toBeNull();
+  });
+});
+
+/** Настоящие клиент ядра, разбор и файл отметки; ненастоящие только сеть и MAX. Первые downMs у ядра нет базы: событие — 500, /health — 200. */
+function throughOutage(dir: string, downMs: number) {
+  const stop = new AbortController();
+  const [asked, taken, warned, written] = [[] as (number | null)[], [] as string[], [] as string[], [] as number[]];
+  const from = Date.now();
+  const down = () => Date.now() - from < downMs;
+  const net = (async (url: string, init: RequestInit) => {
+    if (url.endsWith('/health')) return new Response(JSON.stringify({ status: down() ? 'degraded' : 'ok' }));
+    if (down()) return new Response('', { status: 500 });
+    taken.push((JSON.parse(init.body as string) as { text: string }).text);
+    return new Response('');
+  }) as typeof fetch;
+  const max = { updates: async (marker: number | null) => {
+    asked.push(marker);
+    if (marker === 8) stop.abort();
+    return marker === 8 ? { updates: [], marker: 8 } : { updates: [ex.text('пахнет газом')], marker: 8 };
+  } } as unknown as MaxClient;
+  const log = { warn: (m: string) => void warned.push(m) };
+  const core = coreClient('http://core', 'k', net);
+  const file = placeIn(dir, ex.TOKEN, log);
+  const place = { read: () => 7, write: (m: number) => { written.push(taken.length); file.write(m); } };
+  const deps = { max, core, titles: new ChatTitles(max), token: ex.TOKEN, log };
+  const work = pollForever({ max, onUpdate: (u) => handleUpdate(u, deps), healthy: core.healthy, log, place }, stop.signal);
+  return { stop, work, asked, taken, warned, written };
+}
+
+describe('у ядра пропала база, а само оно отвечает', () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'bot-degraded-')); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('[5-H1] событие не принято — бот просит у MAX то же место и в файл ничего не пишет', async () => {
+    const run = throughOutage(dir, Infinity);
+    await vi.advanceTimersByTimeAsync(300_000);
+    run.stop.abort();
+    await vi.runAllTimersAsync();
+    await run.work;
+    expect(run.asked.length).toBeGreaterThan(1);
+    expect(new Set(run.asked)).toEqual(new Set([7]));
+    expect(readdirSync(dir)).toEqual([]);
+    expect(run.warned.join()).not.toContain('отложено');
+  });
+
+  it('[5-H1] база вернулась — слова у ядра в ту же минуту, отметка двигается только после этого', async () => {
+    const run = throughOutage(dir, 120_000);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(run.taken).toEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await run.work;
+    expect([run.taken, run.written, run.asked.at(-1)]).toEqual([['пахнет газом'], [1], 8]);
+    expect(placeIn(dir, ex.TOKEN, { warn: () => {} }).read()).toBe(8);
   });
 });
