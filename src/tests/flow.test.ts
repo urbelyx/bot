@@ -2,10 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import type { CoreClient } from '../core/client.ts';
 import { HttpFailure } from '../http.ts';
-import { handleUpdate } from '../inbound.ts';
+import { handleUpdate, NotUnderstood } from '../inbound.ts';
 import type { MaxClient } from '../max/client.ts';
 import { ChatTitles } from '../max/titles.ts';
 import { pumpOnce } from '../outbound.ts';
+import { Presses } from '../presses.ts';
 import type { ChannelEvent, OutgoingMessage, SendResult } from '../types.ts';
 import { webhookServer } from '../webhook.ts';
 import * as ex from './examples.ts';
@@ -27,26 +28,30 @@ function fakes(failSend?: number, noTitle = false, coreStatus = 0) {
       if (failSend) throw new HttpFailure(failSend, 'MAX /messages');
       sent.push(text);
     },
-    async answerCallback(id) { answered.push(id); },
+    async answerCallback(id, text) { answered.push(`${id}: ${text}`); },
     async chatTitle(id) { asked.push(id); if (noTitle) throw new HttpFailure(404, 'MAX /chats'); return 'Соседи, Выдуманная 15'; },
     async download() { return JPEG; },
     async updates() { return { updates: [], marker: null }; },
+    async subscriptions() { return []; },
+    async subscribe() {},
   };
   const core: CoreClient = {
     async event(e) { if (coreStatus) throw new HttpFailure(coreStatus, 'ядро: событие'); events.push(e); },
     async photo(eventId, index) { return `${eventId}#${index}`; },
     async outbox() { return queue.splice(0); },
     async result(id, r) { results.push([id, r]); },
+    async healthy() { return true; },
+    async memo() { return null; },
   };
-  return { max, core, titles: new ChatTitles(max), events, results, sent, answered, asked };
+  return { max, core, log, presses: new Presses(max, log), unreported: new Map<string, SendResult>(), silent: () => false, titles: new ChatTitles(max), events, results, sent, answered, asked };
 }
 const log = { warn: () => {} };
 
 describe('бот', () => {
   it('кнопка: ответ MAX на нажатие и событие ядру', async () => {
     const f = fakes();
-    await handleUpdate(ex.callback, { ...f, token: ex.TOKEN, log });
-    expect(f.answered).toEqual(['cb.1']);
+    await handleUpdate({ ...ex.callback, timestamp: Date.now() }, { ...f, token: ex.TOKEN, log });
+    expect(f.answered).toEqual(['cb.1: Получено']);
     expect(f.events[0]).toMatchObject({ kind: 'button', button: 'hz:yes' });
   });
 
@@ -101,10 +106,10 @@ describe('бот: групповые чаты и отказ ядра', () => {
     expect(none.asked).toHaveLength(1);
   });
 
-  it('ядро не поняло событие (400) — пропуск, очередь не встаёт; ядро недоступно — ошибка для повтора', async () => {
+  it('ядро не поняло событие (400) — слова жителя не выброшены: это ошибка для повтора, но не общая; ядро недоступно — общая', async () => {
     const warned: string[] = [];
-    await handleUpdate(ex.text('тест'), { ...fakes(undefined, false, 400), token: ex.TOKEN, log: { warn: (m) => warned.push(m) } });
-    expect(warned).toEqual(['ядро не приняло событие (message) — пропущено']);
+    await expect(handleUpdate(ex.text('тест'), { ...fakes(undefined, false, 400), token: ex.TOKEN, log: { warn: (m) => warned.push(m) } })).rejects.toThrow(NotUnderstood);
+    expect(warned).toEqual(['ядро не поняло событие (message): не выброшено, принесём снова']);
     await expect(handleUpdate(ex.text('тест'), { ...fakes(undefined, false, 503), token: ex.TOKEN, log })).rejects.toThrow('503');
   });
 });
