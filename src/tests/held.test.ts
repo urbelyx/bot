@@ -21,8 +21,12 @@ class Core {
   poison = '';
   readonly tried: string[] = [];
   readonly accepted: string[] = [];
-  onUpdate = async (u: unknown) => {
+  /** Что пришло без снимков и о чём сказано жителю. */
+  readonly plain: string[] = [];
+  readonly unsaved: string[] = [];
+  onUpdate = async (u: unknown, plain?: boolean) => {
     this.tried.push(midOf(u));
+    if (plain) this.plain.push(midOf(u));
     if (!this.up) throw new HttpFailure(0, 'ядро');
     if (midOf(u) === this.poison) throw new HttpFailure(500, 'ядро');
     this.accepted.push(midOf(u));
@@ -30,21 +34,21 @@ class Core {
   healthy = async () => this.up;
 }
 
-describe('непринятое через вебхук', () => {
-  const stop = { now: new AbortController() };
-  beforeEach(() => {
-    vi.useFakeTimers();
-    stop.now = new AbortController();
-  });
-  afterEach(() => vi.useRealTimers());
-  const seconds = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
-  const start = () => {
-    const core = new Core();
-    const held = new Held({ adapt, onUpdate: core.onUpdate, healthy: () => core.healthy() });
-    const work = held.deliver(stop.now.signal);
-    return { core, held, end: async () => { stop.now.abort(); await seconds(1); await work; } };
-  };
+const stop = { now: new AbortController() };
+beforeEach(() => {
+  vi.useFakeTimers();
+  stop.now = new AbortController();
+});
+afterEach(() => vi.useRealTimers());
+const seconds = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
+const start = () => {
+  const core = new Core();
+  const held = new Held({ adapt, onUpdate: core.onUpdate, unsaved: (u) => void core.unsaved.push(midOf(u)), healthy: () => core.healthy() });
+  const work = held.deliver(stop.now.signal);
+  return { core, held, end: async () => { stop.now.abort(); await seconds(1); await work; } };
+};
 
+describe('непринятое через вебхук', () => {
   it('[5-44] ядро вернулось через час — всё у него за несколько секунд, слова одного жителя по порядку; пока его нет, событиями не долбим', async () => {
     const { core, held, end } = start();
     for (const u of [says(1, 'а1'), says(2, 'б1'), says(1, 'а2'), says(1, 'а1')]) held.missed(u);
@@ -59,7 +63,7 @@ describe('непринятое через вебхук', () => {
     await end();
   });
 
-  it('[5-45] MAX принёс раньше — второй раз не отдаём; на одном событии ядро спотыкается — три попытки, остальных оно не держит', async () => {
+  it('[5-45] MAX принёс раньше — второй раз не отдаём; на одном событии ядро спотыкается — три попытки подряд, потом с паузами и одни слова', async () => {
     const { core, held, end } = start();
     for (const u of [says(1, 'принёс-MAX'), says(2, 'плохое'), says(3, 'хорошее')]) held.missed(u);
     held.passed(says(1, 'принёс-MAX'));
@@ -67,7 +71,13 @@ describe('непринятое через вебхук', () => {
     core.up = true;
     await seconds(600);
     expect(core.accepted).toEqual(['хорошее']);
-    expect(core.tried.filter((m) => m === 'плохое')).toHaveLength(3);
+    expect(core.tried.filter((m) => m === 'плохое')).toHaveLength(6);
+    expect([core.plain, core.unsaved]).toEqual([['плохое', 'плохое', 'плохое'], ['плохое']]);
+    await seconds(20 * 86_400);
+    core.poison = '';
+    await seconds(6 * 3600);
+    expect(core.accepted).toEqual(['хорошее', 'плохое']);
+    expect(core.unsaved).toHaveLength(1);
     await end();
   });
 

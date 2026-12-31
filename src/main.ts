@@ -25,7 +25,8 @@ const outage = new Outage({ max, core: rawCore, token: cfg.maxToken, log, file: 
 const core = outage.watched(rawCore);
 const presses = new Presses(max, log);
 const titles = new ChatTitles(max);
-const onUpdate = (u: unknown) => handleUpdate(u, { max, core, titles, presses, token: cfg.maxToken, log });
+const onUpdate = (u: unknown, plain?: boolean) => handleUpdate(u, { max, core, titles, presses, token: cfg.maxToken, log }, plain);
+const unsaved = (u: unknown) => outage.unsaved(u);
 /** Дошло до бота. Дальше обновление может долго ждать очереди, а житель — нет. */
 const arrived = (u: unknown) => {
   const press = callbackIdOf(u);
@@ -42,7 +43,7 @@ let ear: Ear;
 if (cfg.mode === 'webhook') {
   const { check, mine } = whenWebhook({ max, url: cfg.webhookUrl!, secret: cfg.webhookSecret!, log });
   ear = new Ear(check, log);
-  const held = new Held({ adapt: (u) => adaptUpdate(u, cfg.maxToken), onUpdate, healthy: core.healthy });
+  const held = new Held({ adapt: (u) => adaptUpdate(u, cfg.maxToken), onUpdate, unsaved, healthy: core.healthy });
   const server = webhookServer(cfg.webhookSecret!, onUpdate, { mine, arrived, held, down, healthy: core.healthy }).listen(cfg.port);
   work.push(once(server, 'close'), held.deliver(stop.signal));
   stop.signal.addEventListener('abort', () => server.close());
@@ -52,7 +53,7 @@ if (cfg.mode === 'webhook') {
   let answeredAt = Date.now();
   ear = new Ear(whenPolling(max, () => answeredAt), log);
   const place = placeIn(cfg.stateDir!, cfg.maxToken, log);
-  work.push(pollForever({ max, onUpdate, healthy: core.healthy, log, place, answered: () => { answeredAt = Date.now(); }, arrived, down }, stop.signal));
+  work.push(pollForever({ max, onUpdate, unsaved, healthy: core.healthy, log, place, answered: () => { answeredAt = Date.now(); }, arrived, down }, stop.signal));
   log.warn('бот: опрос MAX');
 }
 work.push(ear.listen(stop.signal), outage.learn(stop.signal), outage.watch(stop.signal), pumpForever({ max, core, log, unreported: new Map(), silent: () => ear.silent }, stop.signal));
