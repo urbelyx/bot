@@ -28,9 +28,12 @@ export class Stand {
   state: CoreState = 'ok';
   /** Событие, на котором ядро падает. */
   poison: string | null = null;
+  /** Хранилище снимков у ядра сломано, остальное работает. */
+  noPhotos = false;
   /** Почему MAX не принимает сообщение для жителя. */
   refuse: number | null = null;
   readonly accepted: string[] = [];
+  readonly events: ChannelEvent[] = [];
   /** Что получил житель: чат и текст. */
   readonly sent: string[] = [];
   readonly toasts: string[] = [];
@@ -51,6 +54,13 @@ export class Stand {
     this.says({ ...u, message: { ...u.message, recipient: { ...u.message.recipient, chat_id: chat } } });
   };
 
+  /** Слова и снимок к ним. */
+  photo = (chat: number, mid: string) => {
+    const u = ex.text(mid, mid);
+    const image = { type: 'image', payload: { url: 'https://i.example/1.jpg' } };
+    this.says({ ...u, message: { ...u.message, recipient: { ...u.message.recipient, chat_id: chat }, body: { ...u.message.body, attachments: [image] } } });
+  };
+
   private async answer<T>(value: T, writes: boolean): Promise<T> {
     if (this.state === 'down') throw new HttpFailure(0, 'ядро');
     if (this.state === 'hangs') await wait(15_000).then(() => { throw new HttpFailure(0, 'ядро'); });
@@ -64,8 +74,12 @@ export class Stand {
       if (this.state === 'old') throw new HttpFailure(400, 'ядро');
       if (this.poison && e.eventId.endsWith(this.poison)) throw new HttpFailure(500, 'ядро');
       this.accepted.push(e.eventId.split(':')[1]!);
+      this.events.push(e);
     },
-    photo: async () => this.answer('ф', true),
+    photo: async () => {
+      if (this.noPhotos) throw new HttpFailure(500, 'ядро');
+      return this.answer('ф', true);
+    },
     outbox: async (_sec, _silent, stop) => {
       await this.answer(null, false);
       await Promise.race([wait(25_000), new Promise((_, no) => stop!.addEventListener('abort', () => no(new HttpFailure(0, 'ядро'))))]);
@@ -94,6 +108,7 @@ export class Stand {
       this.sent.push(`${chat}: ${text}`);
     },
     chatTitle: async () => null,
+    download: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
   } as unknown as MaxClient;
 
   start(): void {
@@ -110,7 +125,7 @@ export class Stand {
     };
     this.work = Promise.all([
       pollForever({
-        max: this.max, onUpdate: (u) => handleUpdate(u, deps), healthy: core.healthy, log, place: placeIn(this.dir, ex.TOKEN, log), arrived, down: () => outage.long,
+        max: this.max, onUpdate: (u, plain) => handleUpdate(u, deps, plain), unsaved: (u) => outage.unsaved(u), healthy: core.healthy, log, place: placeIn(this.dir, ex.TOKEN, log), arrived, down: () => outage.long,
       }, stop.signal),
       pumpForever({ max: this.max, core, log, unreported: new Map(), silent: () => false }, stop.signal),
       outage.learn(stop.signal), outage.watch(stop.signal),

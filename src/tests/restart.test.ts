@@ -109,11 +109,13 @@ describe('перезапуск, пока ядро не принимает одн
     expect([taken, kept]).toEqual([['a', 'b', 'c', 'bad'], 4]);
   });
 
-  it('[6-3] ядро не взяло событие ни с одной попытки за четыре дня — место чтения отпускаем, в журнале сказано, что слов больше нет', async () => {
+  it('[6-3] ядро не берёт событие: и через шесть дней бот его не бросает; через месяц место чтения отпускаем, в журнале сказано, что слов больше нет', async () => {
     placeIn(dir, 'токен', log).write(0);
-    const { kept } = await lives(6 * 86_400_000, () => true, [], events);
+    expect((await lives(6 * 86_400_000, () => true, [], events)).kept).toBe(0);
+    expect(warned.join()).not.toContain('не сохранены');
+    const { kept } = await lives(31 * 86_400_000, () => true, [], events);
     expect(kept).toBe(4);
-    expect(warned.join()).toContain('слова жителя не сохранены нигде');
+    expect(warned.join()).toContain('слова не сохранены нигде');
   });
 });
 

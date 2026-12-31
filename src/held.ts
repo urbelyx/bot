@@ -3,6 +3,7 @@
 // Это ускорение, а не сохранность: перезапустили бота — принесёт MAX; дошло дважды — ядро узнаёт повтор по номеру события.
 import { HttpFailure } from './http.ts';
 import { byKey, rest } from './patience.ts';
+import { Turns, type Stubborn } from './stubborn.ts';
 import type { ChannelEvent } from './types.ts';
 
 /** Больше не держим: остальное принесёт MAX. */
@@ -11,18 +12,24 @@ const AT_MOST = 1000;
 const LANES = 4;
 const LOOK_MS = 1000;
 const DOWN_MS = 5000;
-/** Ядро живо, а событие не берёт: столько попыток, потом только MAX. */
+/** Ядро живо, а событие не берёт: столько попыток подряд, потом с паузами (stubborn.ts). */
 const TRIES = 3;
 
-export interface HeldDeps {
+export interface HeldDeps extends Stubborn {
   /** Что это за событие; null — ядру оно не нужно. */
   adapt: (update: unknown) => ChannelEvent | null;
-  onUpdate: (update: unknown) => Promise<void>;
   healthy: () => Promise<boolean>;
 }
 
+interface Item {
+  update: unknown;
+  chat: string;
+  left: number;
+  turns: Turns;
+}
+
 export class Held {
-  private readonly items = new Map<string, { update: unknown; chat: string; left: number }>();
+  private readonly items = new Map<string, Item>();
   private readonly d: HeldDeps;
   constructor(d: HeldDeps) {
     this.d = d;
@@ -31,7 +38,7 @@ export class Held {
   /** Ядро не приняло: MAX об этом знает и принесёт снова, но позже нас. */
   missed(update: unknown): void {
     const e = this.known(update);
-    if (e && !this.items.has(e.eventId) && this.items.size < AT_MOST) this.items.set(e.eventId, { update, chat: e.chat.id, left: TRIES });
+    if (e && !this.items.has(e.eventId) && this.items.size < AT_MOST) this.items.set(e.eventId, { update, chat: e.chat.id, left: TRIES, turns: new Turns() });
   }
 
   /** Ядро приняло: MAX успел раньше нас. */
@@ -43,23 +50,28 @@ export class Held {
 
   async deliver(stop: AbortSignal): Promise<void> {
     while (!stop.aborted) {
-      const ready = this.items.size > 0 && (await this.d.healthy());
-      if (ready) await this.round(stop);
-      await rest(this.items.size > 0 && !ready ? DOWN_MS : LOOK_MS, stop);
+      const due = [...this.items].filter(([, i]) => i.turns.due <= Date.now());
+      const ready = due.length > 0 && (await this.d.healthy());
+      if (ready) await this.round(due, stop);
+      await rest(due.length > 0 && !ready ? DOWN_MS : LOOK_MS, stop);
     }
   }
 
   /** Все по одному разу; связь пропала — остальные ждут следующего круга. */
-  private async round(stop: AbortSignal): Promise<void> {
+  private async round(due: [string, Item][], stop: AbortSignal): Promise<void> {
     let lost = false;
-    await byKey([...this.items], ([, i]) => i.chat, LANES, async ([id, i]) => {
+    await byKey(due, ([, i]) => i.chat, LANES, async ([id, i]) => {
       if (lost || stop.aborted || !this.items.has(id)) return;
+      const plain = i.turns.plain;
       try {
-        await this.d.onUpdate(i.update);
+        await this.d.onUpdate(i.update, plain);
         this.items.delete(id);
       } catch (err) {
         if (err instanceof HttpFailure && (err.status === 0 || err.status === 429)) lost = true;
-        else if (--i.left <= 0) this.items.delete(id);
+        else {
+          if (plain) i.turns.tell(i.update, this.d);
+          if (--i.left <= 0 && !i.turns.later()) this.items.delete(id);
+        }
       }
     });
   }

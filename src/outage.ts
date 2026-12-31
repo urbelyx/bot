@@ -82,6 +82,15 @@ export class Outage {
     }
   }
 
+  /** Ядро живо, но этих слов так и не взяло: их никто не прочитал. Житель узнаёт об этом той же памяткой и не чаще, чем при отказе. */
+  unsaved(update: unknown): void {
+    const e = adaptUpdate(update, this.d.token);
+    const at = e ? Date.parse(e.sentAt) : 0;
+    if (e?.chat.kind !== 'dialog' || !this.untold(this.print(e.chat.id), at, Date.now())) return;
+    this.d.log.warn('ядро живо, но не приняло и слова без снимков: жителю уходит памятка с телефонами');
+    void this.send(e.chat.id, at, Date.now()).then(() => this.save());
+  }
+
   /** Ядро, за ответами которого следит бот. */
   watched(core: CoreClient): CoreClient {
     const event = <A extends unknown[], T>(call: (...a: A) => Promise<T>) => async (...a: A): Promise<T> => {

@@ -5,18 +5,17 @@ import { chatIdOf } from './max/adapt.ts';
 import type { MaxClient } from './max/client.ts';
 import { byKey, patiently, rest } from './patience.ts';
 import type { Place } from './place.ts';
+import { Turns, type Stubborn } from './stubborn.ts';
 import { Stuck, Suspects } from './suspects.ts';
 
 /** Сколько жителей обслуживаем сразу. События одного чата — строго по порядку. */
 const LANES = 8;
 /** Столько ждём перегруженное ядро на одном событии, прежде чем взять у MAX всю пачку заново. */
 const EVENT_BUDGET_MS = 90_000;
-/** Отложенное пробуем снова так же, как это делает MAX при вебхуке: через минуту и дальше в 2,5 раза реже, 10 раз. */
-const RETRIES = 10;
-const RETRY_FIRST_MS = 60_000;
-const RETRY_GROWTH = 2.5;
 /** Пока ядро не приняло ничего другого, дело может быть и не в событии (например, у базы кончилось место): пробуем на каждом круге и попыток не считаем. */
 const ROUND_MS = 15_000;
+/** Ничего другого не принято, а кругов прошло столько: может быть, встали одни снимки. Отдаём слова без них. */
+const PLAIN_ROUNDS = 8;
 /** Отложенные идут ядру не больше чем по стольку сразу: новые сообщения их не ждут. */
 const ROUND_LANES = 4;
 /** Больше не откладываем: держим у MAX саму пачку. */
@@ -27,9 +26,8 @@ const ENOUGH = 3;
 const OUTAGE_PAUSE_MS = 5000;
 const OUTAGE_LIMIT = 1000;
 
-export interface Polling {
+export interface Polling extends Stubborn {
   max: MaxClient;
-  onUpdate: (u: unknown) => Promise<void>;
   /** Живы ли ядро и его база: иначе ошибка общая, и ждать надо всем. */
   healthy: () => Promise<boolean>;
   place: Place;
@@ -50,9 +48,8 @@ interface Postponed {
   /** Сколько событий ядро приняло к последней неудаче с этим. Потом приняло ещё, а это снова нет — дело в нём (own). */
   seen: number;
   own: boolean;
-  due: number;
-  left: number;
-  pause: number;
+  rounds: number;
+  turns: Turns;
 }
 
 class Poller {
@@ -119,7 +116,7 @@ class Poller {
       // Ядро занято или недоступно — ждать надо всем. Иначе дело в самом событии: ядро живо, но его не берёт, не понимает, или ошибся сам бот.
       if (err instanceof HttpFailure || this.postponed.size >= POSTPONED_AT_MOST) throw err;
       this.d.log.warn('опрос MAX: одно событие не обработано, отложено');
-      this.postponed.set(JSON.stringify(u), { update: u, from: this.from, seen: this.accepted, own: false, due: 0, left: RETRIES, pause: RETRY_FIRST_MS });
+      this.postponed.set(JSON.stringify(u), { update: u, from: this.from, seen: this.accepted, own: false, rounds: 0, turns: new Turns() });
     }
   }
 
@@ -144,24 +141,24 @@ class Poller {
   async again(): Promise<void> {
     while (!this.stop.aborted) {
       await rest(ROUND_MS, this.stop);
-      const due = [...this.postponed].filter(([, p]) => p.due <= Date.now());
+      const due = [...this.postponed].filter(([, p]) => p.turns.due <= Date.now());
       if (due.length > 0 && (await this.d.healthy())) await byKey(due, ([, p]) => chatIdOf(p.update), ROUND_LANES, ([key, p]) => this.retry(key, p));
     }
   }
 
   private async retry(key: string, p: Postponed): Promise<void> {
     if (this.stop.aborted) return;
+    const plain = p.turns.plain || p.rounds >= PLAIN_ROUNDS;
     try {
-      await this.d.onUpdate(p.update);
+      await this.d.onUpdate(p.update, plain);
       this.taken();
     } catch {
+      p.rounds += 1;
+      if (plain) p.turns.tell(p.update, this.d);
       p.own ||= this.accepted !== p.seen;
       p.seen = this.accepted;
-      if (!p.own) return;
-      p.due = Date.now() + p.pause;
-      p.pause *= RETRY_GROWTH;
-      if (p.left-- > 0) return;
-      this.d.log.warn('опрос MAX: ядро так и не приняло событие, больше не пробуем; слова жителя не сохранены нигде');
+      if (!p.own || p.turns.later()) return;
+      this.d.log.warn('опрос MAX: ядро месяц не принимает событие, больше не пробуем; житель предупреждён, слова не сохранены нигде');
     }
     this.postponed.delete(key);
     this.keep();

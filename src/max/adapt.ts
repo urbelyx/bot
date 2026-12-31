@@ -28,7 +28,8 @@ function chatKind(recipient: Obj): 'dialog' | 'group' {
   return recipient.chat_type === 'dialog' ? 'dialog' : 'group';
 }
 
-const sentAt = (ts: unknown) => new Date(typeof ts === 'number' ? ts : Date.now()).toISOString();
+/** Время за пределами календаря перевод не ломает: слова важнее. */
+const sentAt = (ts: unknown) => new Date(typeof ts === 'number' && Math.abs(ts) <= 8.64e15 ? ts : Date.now()).toISOString();
 const fallbackId = (u: Obj) => createHash('sha256').update(JSON.stringify(u)).digest('hex').slice(0, 32);
 
 function base(u: Obj, kind: ChannelEvent['kind'], chatId: unknown, chat: 'dialog' | 'group', user: Obj, id: unknown): ChannelEvent | null {
