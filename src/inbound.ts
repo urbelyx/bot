@@ -17,7 +17,7 @@ export class NotUnderstood extends Error {}
 /**
  * Без ошибки — ядро записало событие. Любая ошибка — не записало, и его надо принести снова: при вебхуке это сделает MAX,
  * при опросе — сам бот. Повтор безопасен, ядро узнаёт событие по номеру. Выбрасывать нельзя ничего: это слова жителя.
- * plain — событие не берут раз за разом: снимки не передаём, чтобы из-за них не пропали слова. Ядро само попросит прислать фото ещё раз.
+ * plain — событие не берут раз за разом: снимки не передаём, чтобы из-за них не пропали слова. Снимок без слов ядро попросит прислать ещё раз.
  */
 export async function handleUpdate(update: unknown, deps: { max: MaxClient; core: CoreClient; titles: ChatTitles; presses: Presses; token: string; log: Log }, plain = false): Promise<void> {
   const callbackId = callbackIdOf(update);
