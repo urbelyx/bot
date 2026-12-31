@@ -15,6 +15,7 @@ import { placeIn } from './place.ts';
 import { pollForever } from './polling.ts';
 import { Presses } from './presses.ts';
 import { stateFile } from './state.ts';
+import { keptIn } from './unreported.ts';
 import { webhookServer } from './webhook.ts';
 
 const log: Log = { warn: (m) => process.stderr.write(`${new Date().toISOString()} ${m}\n`) };
@@ -34,6 +35,8 @@ const arrived = (u: unknown) => {
   outage.arrived(u);
 };
 const down = () => outage.long;
+const kept = keptIn(cfg.stateDir ? stateFile(cfg.stateDir, 'sent', cfg.maxToken) : null, log);
+const unreported = kept.read();
 const stop = new AbortController();
 /** Столько при остановке доводим начатое; нового не берём. Docker через 10 секунд убивает. */
 const FINISH_MS = 8000;
@@ -56,12 +59,16 @@ if (cfg.mode === 'webhook') {
   work.push(pollForever({ max, onUpdate, unsaved, healthy: core.healthy, log, place, answered: () => { answeredAt = Date.now(); }, arrived, down }, stop.signal));
   log.warn('бот: опрос MAX');
 }
-work.push(ear.listen(stop.signal), outage.learn(stop.signal), outage.watch(stop.signal), pumpForever({ max, core, log, unreported: new Map(), silent: () => ear.silent }, stop.signal));
+work.push(ear.listen(stop.signal), outage.learn(stop.signal), outage.watch(stop.signal), pumpForever({ max, core, log, unreported, silent: () => ear.silent }, stop.signal));
 
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.once(sig, () => {
     stop.abort();
-    setTimeout(() => process.exit(0), FINISH_MS).unref();
-    void Promise.allSettled(work).then(() => process.exit(0));
+    const exit = () => {
+      kept.write(unreported);
+      process.exit(0);
+    };
+    setTimeout(exit, FINISH_MS).unref();
+    void Promise.allSettled(work).then(exit);
   });
 }
