@@ -43,7 +43,7 @@ export function coreClient(baseUrl: string, key: string, f: Fetch = fetch): Core
       const body = (await call('ядро: памятка', '/channel/memo', { method: 'GET' })) as { text?: unknown } | null;
       return typeof body?.text === 'string' && body.text.trim() ? body.text : null;
     },
-    // Базы нет, а ядро живо — /health всё равно отвечает 200; об отказе говорит только status.
+    // Базы нет, а ядро живо: с договора 0.70.0 /health отвечает 503, раньше отвечал 200. Поэтому верим и коду, и полю status.
     healthy: () => call('ядро: здоровье', '/health', { method: 'GET' }, 5000).then((b) => (b as { status?: unknown } | null)?.status === 'ok', () => false),
   };
 }

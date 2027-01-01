@@ -3,8 +3,9 @@ export class HttpFailure extends Error {
   readonly status: number;
   /** Сколько просили подождать (Retry-After), если просили. */
   readonly retryAfterMs: number | null;
-  constructor(status: number, where: string, retryAfterMs: number | null = null) {
-    super(`${where}: ответ ${status}`);
+  /** id — номер запроса у ответившего: по нему та же ошибка находится в журнале ядра. */
+  constructor(status: number, where: string, retryAfterMs: number | null = null, id: string | null = null) {
+    super(`${where}: ответ ${status}${id ? ` (${id})` : ''}`);
     this.status = status;
     this.retryAfterMs = retryAfterMs;
   }
@@ -20,6 +21,12 @@ export type Fetch = typeof fetch;
 function askedToWait(res: Response): number | null {
   const sec = Number(res.headers.get('retry-after') ?? NaN);
   return Number.isFinite(sec) && sec >= 0 ? sec * 1000 : null;
+}
+
+/** Номер запроса из ответа ядра; чужое и непохожее на номер в журнал не пишем. */
+function requestIdOf(res: Response): string | null {
+  const id = res.headers.get('x-request-id') ?? '';
+  return /^[A-Za-z0-9-]{8,64}$/.test(id) ? id : null;
 }
 
 /** Скачать файл, не больше max байт: длину считаем сами, заголовку не верим. */
@@ -52,7 +59,7 @@ export async function requestJson(f: Fetch, where: string, url: string, init: Re
   try {
     const res = await f(url, { ...init, signal: cut.signal }).catch(() => { throw new HttpFailure(0, where); });
     stop?.removeEventListener('abort', abort);
-    if (!res.ok) throw new HttpFailure(res.status, where, askedToWait(res));
+    if (!res.ok) throw new HttpFailure(res.status, where, askedToWait(res), where.startsWith('ядро') ? requestIdOf(res) : null);
     const text = await res.text();
     return text ? JSON.parse(text) : null;
   } finally {
